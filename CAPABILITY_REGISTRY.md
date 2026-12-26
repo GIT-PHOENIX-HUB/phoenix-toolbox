@@ -19,17 +19,16 @@ Single source of truth for what's available and where to find it.
 | Lighting Pro | `capabilities/lighting-pro/` | 1 | 1 | 0 | 0 | Active |
 | Phoenix Comms | `capabilities/phoenix-comms/` | 5 | 2 | 0 | 4 | Active |
 | Phoenix Knowledge | `capabilities/phoenix-knowledge/` | 1 | 1 | 1 | 0 | Active |
-| Rexel | `capabilities/rexel/` | 4 | 1 | 1 | 0 | Active |
-| Service Fusion | `capabilities/servicefusion/` | 6 | 1 | 1 | 0 | Active |
+| Rexel | `capabilities/rexel/` | 4 | 1 | 1 | 1 | Active |
+| Service Fusion | `capabilities/servicefusion/` | 6 | 1 | 1 | 1 | Active |
 | Volt Marketing | `capabilities/volt-marketing/` | 1 | 1 | 0 | 0 | Active |
 | Gauntlet | `capabilities/gauntlet/` | 0 | 0 | 0 | 0 | Active — Standalone App |
 | Phoenix 365 | `capabilities/phoenix-365/` | 4 | 3 | 2 | 1 | Active |
 | Browser Persistence | `capabilities/browser-persistence/` | 0 | 4 | 0 | 0 | Active — Doc-based Persistence |
 
-**Totals:** 13 capabilities, 33 commands, 17 skills, 11 agents, 8 hook definitions
+**Totals:** 13 capabilities, 33 commands, 17 skills, 11 agents, 10 hook definitions
 
 > **Hook counting standard:** Hooks = number of event handler definitions that fire at runtime.
-> > Empty hooks.json config files (Rexel, ServiceFusion) count as 0.
 > > > Phoenix Comms counts 2 echo-side (SessionStart, SessionEnd) + 2 codex-side scripts = 4.
 > > > > Standalone apps (Gauntlet) do not require `.claude-plugin/plugin.json`.
 > > > > > Browser Persistence is doc-based (skills only, no commands or hooks).

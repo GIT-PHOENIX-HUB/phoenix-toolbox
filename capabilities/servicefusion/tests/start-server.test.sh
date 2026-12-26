@@ -41,7 +41,7 @@ for d in 'a $HOME b' 'it'"'"'s (GIT) `id`' 'say "hi" \ $(id)'; do
   if command -v python3 > /dev/null 2>&1; then printf '%s' "$OUT" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; ok "valid JSON for: $d" $((! $?)); fi
 done
 run "" PHOENIX_AI_CORE_DIR=some/folder; OUT=$ERR; has "relative path" "must be a full path"
-rm "$TMP/bin/node"; run "" PATH="$TMP/bin:/bin"; OUT=$ERR; has "no node" "node was not found"
+rm "$TMP/bin/node"; ln -s "$(command -v sh)" "$TMP/bin/sh"; run "" PATH="$TMP/bin"; OUT=$ERR; has "no node" "node was not found"
 
 echo "passed: $pass, failed: $fail"
 [ "$fail" = 0 ]
