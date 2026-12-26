@@ -16,13 +16,13 @@ This repo follows a **capability-first architecture**: every functional unit liv
 
 ## Capability Inventory
 
-13 capabilities. 33 commands. 15 skills. 11 agents. 7 hook definitions.
+13 capabilities. 33 commands. 17 skills. 11 agents. 7 hook definitions.
 
 | Capability | Path | Commands | Skills | Agents | Hooks | Status |
 |---|---|---|---|---|---|---|
 | **Echo Persistence** | `capabilities/echo-persistence/` | 7 | 1 | 5 | 3 | Active — Core System |
 | **Service Fusion** | `capabilities/servicefusion/` | 6 | 1 | 1 | 0 | Active |
-| **Phoenix Comms** | `capabilities/phoenix-comms/` | 5 | 0 | 0 | 3 | Active |
+| **Phoenix Comms** | `capabilities/phoenix-comms/` | 5 | 2 | 0 | 3 | Active |
 | **Rexel** | `capabilities/rexel/` | 4 | 1 | 1 | 0 | Active |
 | **Phoenix 365** | `capabilities/phoenix-365/` | 4 | 3 | 2 | 1 | Active |
 | **File Steward** | `capabilities/file-steward/` | 3 | 0 | 1 | 0 | Active |
