@@ -13,10 +13,10 @@ mkdir -p "$C" "$TMP/run"
 cp "$HOOKS"/*.sh "$TMP/run/"
 START="$TMP/run/heartbeat-codex.sh"; STOP="$TMP/run/comms-stop-codex.sh"
 running() { ps -A -ww -o pid=,command= | WANT="bash $START" awk '{ p = $1; sub(/^ *[0-9]+ +/, ""); if ($0 == ENVIRON["WANT"]) print p }'; }
-# shellcheck disable=SC2046
-finish() { kill $(running) 2>/dev/null; rm -rf "${TMP:?}"; }
+# shellcheck disable=SC2046,SC2086
+finish() { kill $(running) $MINE 2>/dev/null; rm -rf "${TMP:?}"; }
 trap finish EXIT
-pass=0; fail=0; OUT=""
+pass=0; fail=0; OUT=""; MINE=""
 yes() { local what="$1"; shift; if "$@"; then pass=$((pass + 1)); else fail=$((fail + 1)); printf 'FAIL: %s\n%s\n\n' "$what" "$OUT"; fi; }
 count() { [ "$(running | wc -l | tr -d ' ')" = "$1" ]; }
 has() { case "$OUT" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
@@ -34,7 +34,7 @@ yes "returns while its output is captured" [ ! -e "$TMP/late" ]; yes "returns at
 kill "$GUARD" 2>/dev/null; wait "$GUARD" 2>/dev/null
 if [ -e "$TMP/late" ]; then echo "The hook hangs. Not trying the rest."; echo "passed: $pass, failed: $fail"; exit 1; fi
 yes "says started" has "Heartbeat started (PID: "; yes "one heartbeat" count 1
-yes "the right number is saved" [ "$(cat "$PIDF")" = "$(running)" ]; yes "the right number is shown" has "PID: $(running),"
+yes "the right number is saved" [ "$(head -n 1 "$PIDF")" = "$(running)" ]; yes "the right number is shown" has "PID: $(running),"
 hook "$START"; yes "second start: says so" has "already running"; yes "two starts: one heartbeat" count 1
 yes "says ALIVE" grep -q '| codex | ALIVE |' "$G/HEARTBEAT.codex"
 
@@ -48,6 +48,52 @@ yes "stop: no PID file" [ ! -e "$PIDF" ]
 for v in "" abc 0; do
   echo "$v" > "$C/.comms_interval"; hook "$START"; yes "interval [$v]: 900 used" has "interval: 900s"; hook "$STOP"
 done
+
+# --- The saved number now belongs to another program ---
+alive() { kill -0 "$1" 2>/dev/null; }
+no() { ! "$@"; }
+other() { sleep 600 & O=$!; disown; MINE="$MINE $O"; }
+at() { TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1"; }
+other
+printf '%s\n%s\n' "$O" "Thu Jan  1 00:00:00 1970" > "$PIDF"
+hook "$STOP"; yes "other start time: stop leaves it alone" alive "$O"; yes "other start time: stop says so" has "not the heartbeat"
+yes "other start time: number is cleared" [ ! -e "$PIDF" ]
+other; printf '%s\n%s\n' "$O" "Thu Jan  1 00:00:00 1970" > "$PIDF"
+hook "$START"; yes "other start time: a heartbeat starts" count 1; yes "other start time: says started" has "Heartbeat started"
+hook "$STOP"; yes "other start time: ours is stopped" count 0; yes "other start time: other one still runs" alive "$O"
+# A file from an earlier version: the number only.
+other; echo "$O" > "$PIDF"
+hook "$STOP"; yes "no start time: stop leaves it alone" alive "$O"
+yes "no start time: stop says so" has "NOT stopped"; yes "no start time: names the number" has "$O"; yes "no start time: number is kept" [ "$(cat "$PIDF")" = "$O" ]
+hook "$START"; yes "no start time: a heartbeat starts" count 1; yes "no start time: start says so" has "without a start time"
+hook "$STOP"; yes "no start time: ours is stopped" count 0; yes "no start time: other one still runs" alive "$O"
+( : ) & gone=$!; wait "$gone"; echo "$gone" > "$PIDF"; hook "$STOP"; yes "no start time, process gone" has "process was dead"
+for bad in "" 0 -1 abc "-1 1"; do
+  other; printf '%s\n' "$bad" > "$PIDF"; hook "$STOP"; yes "number [$bad]: nothing stopped" alive "$O"
+  printf '%s\n' "$bad" > "$PIDF"; hook "$START"; yes "number [$bad]: starts" count 1; hook "$STOP"
+done
+TZ=Asia/Tokyo hook "$START"; TZ=America/Los_Angeles hook "$START"; yes "other time zone: still one" count 1; yes "other time zone: known" has "already running"
+TZ=America/New_York hook "$STOP"; yes "other time zone: stopped" count 0
+
+# --- The number cannot be saved ---
+if [ "$(id -u)" != 0 ]; then
+  chmod a-w "$C"; hook "$START"; sleep 0.5; chmod u+w "$C"
+  yes "read-only folder: nothing left running" count 0; yes "read-only folder: says so" has "Heartbeat not started"; yes "read-only folder: no claim" no has "Heartbeat started"
+fi
+# ps does not work, as in a strict sandbox: never signal, and say so.
+mkdir "$TMP/bin"; printf '#!/bin/sh\nexit 1\n' > "$TMP/bin/ps"; chmod +x "$TMP/bin/ps"
+echo 900 > "$C/.comms_interval"; hook "$START"
+before=$(cat "$PIDF"); PATH="$TMP/bin:$PATH" hook "$START"; sleep 0.5
+yes "no ps: second start leaves the first alone" [ "$(cat "$PIDF" 2>/dev/null)" = "$before" ]; yes "no ps: still one" count 1
+PATH="$TMP/bin:$PATH" hook "$STOP"; yes "no ps: not signalled" count 1; yes "no ps: says so" has "NOT stopped"
+hook "$STOP"; yes "ps works again: stopped" count 0
+PATH="$TMP/bin:$PATH" hook "$START"; sleep 0.5; yes "no ps: no heartbeat that cannot be stopped" count 0; yes "no ps: start says so" has "Heartbeat not started"
+
+# --- The folder is moved while the heartbeat runs ---
+echo 1 > "$C/.comms_interval"; hook "$START"; sleep 2.5; yes "folder in place: runs on" count 1
+mv "$C" "$TMP/moved"; sleep 2.5; yes "folder moved: ends by itself" count 0
+mv "$TMP/moved" "$C"
+
 yes "nothing left running" count 0
 echo "passed: $pass, failed: $fail"
 [ "$fail" = 0 ]

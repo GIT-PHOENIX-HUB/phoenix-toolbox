@@ -60,9 +60,22 @@ INTERVAL=$(head -n 1 "$INTERVAL_FILE" 2>/dev/null)
 # Without a usable number the loop would run without a pause.
 case "$INTERVAL" in ''|0*|*[!0-9]*) INTERVAL=900 ;; esac
 
-if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-  echo "Heartbeat already running (PID: $(cat "$PID_FILE"))"
+# Start time of a process, in UTC. A number alone can belong to another program
+# after a restart. Number and start time together prove which process it is.
+is_pid() { case "$1" in ''|0*|1|*[!0-9]*) return 1 ;; esac; }
+started_at() { is_pid "$1" && TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | awk '{ $1 = $1; print }'; }
+
+pid=""; at=""
+if [ -f "$PID_FILE" ]; then { read -r pid; read -r at; } 2>/dev/null < "$PID_FILE"; fi
+if [ -n "$at" ] && [ "$(started_at "$pid")" = "$at" ]; then
+  echo "Heartbeat already running (PID: $pid)"
+elif [ -z "$(started_at $$)" ]; then
+  echo "Heartbeat not started: ps does not work here, so a stop could not tell it from another program"
 else
+  if [ -z "$at" ] && is_pid "$pid" && kill -0 "$pid" 2>/dev/null; then
+    echo "An earlier version saved PID $pid without a start time, so it may be another program. It was left alone."
+    echo "Look with: ps -ww -p $pid -o command=   If it shows heartbeat-codex.sh, end it with: kill $pid"
+  fi
   # Inline heartbeat loop (no dependency on scripts/ path)
   (
     nap=""
@@ -75,11 +88,19 @@ else
       # bash acts on a signal during "wait", but not during a plain "sleep".
       sleep "$INTERVAL" & nap=$!
       wait "$nap"
+      # The folder was moved, so no stop could find this loop any more.
+      [ -f "$PID_FILE" ] || exit 0
     done
   ) > /dev/null 2>&1 < /dev/null &
   # Not $$ inside the brackets: that is the PID of this script, which ends now.
   pid=$!
-  echo "$pid" > "$PID_FILE"
   disown
-  echo "Heartbeat started (PID: $pid, interval: ${INTERVAL}s)"
+  at=$(started_at "$pid")
+  # Without both on file, no later stop could find it. So end it again.
+  if [ -n "$at" ] && { printf '%s\n%s\n' "$pid" "$at" > "$PID_FILE"; } 2>/dev/null; then
+    echo "Heartbeat started (PID: $pid, interval: ${INTERVAL}s)"
+  else
+    kill "$pid" 2>/dev/null
+    echo "Heartbeat not started: its number and start time could not be saved"
+  fi
 fi
