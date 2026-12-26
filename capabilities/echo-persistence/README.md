@@ -31,7 +31,7 @@ Echo Persistence is the core system that maintains Phoenix Echo's identity, memo
 
 `hooks/session-start-check.sh` prints the gateway status, the last 3 LEDGER entries, and up to 10 open P0 and P1 tasks from `MASTER_TODO.md` in the gateway folder, P0 first.
 
-A task is a heading such as `### T-12: Title` with `Status:` and `Priority:` lines below it, in any order. Tasks marked done, complete, closed, resolved or cancelled are left out. If there is no `MASTER_TODO.md`, nothing is printed about tasks.
+A task is a heading such as `### T-12: Title` with `Status:` and `Priority:` lines below it, in any order. A missing colon after the number is accepted. Tasks marked done, complete, closed, resolved or cancelled are left out. If there is no `MASTER_TODO.md`, nothing is printed about tasks.
 
 The hook looks in `~/Phoenix_Local/_GATEWAY`. Set `GATEWAY_PATH` to use another folder.
 

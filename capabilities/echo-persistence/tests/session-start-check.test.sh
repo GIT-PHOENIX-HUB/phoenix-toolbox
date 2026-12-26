@@ -108,6 +108,23 @@ todo "other format" <<'T'
 T
 has "other format" "headings found"
 
+todo "heading forms" <<'T'
+### T-25foo: not a task number
+Priority: P0
+### T-26 No colon
+Priority: P0
+### T-27
+Priority: P1
+T
+hasnt "letters after the number" "T-25"; has "missing colon" "P0 T-26 No colon"
+has "number only" "P1 T-27"; has "heading forms count" "tasks (2):"
+
+todo "only malformed headings" <<'T'
+### T-28foo: not a task number
+Priority: P0
+T
+has "only malformed headings" "headings found"
+
 todo "code block" <<'T'
 ```
 ### T-30: example only

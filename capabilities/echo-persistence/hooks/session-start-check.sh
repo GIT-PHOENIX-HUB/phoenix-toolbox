@@ -31,6 +31,7 @@ clean() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 
 # Print open P0 and P1 tasks, P0 first. A task starts at a heading such as
 # "### T-12: Title" and runs to the next heading of the same or a higher level.
+# The colon may be missing, so that a typo does not hide an urgent task.
 # Status and Priority may come in any order, anywhere in the task.
 show_open_tasks() {
     [ -f "$TODO_FILE" ] || return 0
@@ -64,7 +65,7 @@ show_open_tasks() {
             match($0, /^#+/); level = RLENGTH
             text = trim(substr($0, level + 1))
             gsub(/[*`]/, "", text)
-            if (text ~ /^T-[0-9]+/) {
+            if (text ~ /^T-[0-9]+([: \t]|$)/) {
                 finish()
                 in_task = 1; task_level = level; tasks++
                 title = text; status = ""; priority = ""
