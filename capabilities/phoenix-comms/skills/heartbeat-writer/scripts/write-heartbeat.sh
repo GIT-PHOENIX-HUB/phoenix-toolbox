@@ -19,7 +19,12 @@ fi
 
 # One line, and no "|" inside the task because "|" separates the fields.
 task=$(LC_ALL=C tr '\n\r\t|' '    ' | LC_ALL=C tr -d '\000-\037\177' \
-  | awk '{ gsub(/  +/, " "); sub(/^ /, ""); sub(/ $/, ""); print substr($0, 1, 160); exit }')
+  | LC_ALL=C awk '{
+      gsub(/  +/, " "); sub(/^ /, ""); sub(/ $/, "")
+      # Cut long text without leaving half of a multi-byte character.
+      if (length($0) > 160) { $0 = substr($0, 1, 160); sub(/[\300-\377][\200-\277]*$/, "") }
+      print; exit
+    }')
 [ -n "$task" ] || task="no task given"
 
 line="$(date '+%Y-%m-%d %H:%M:%S %Z') | $agent | ALIVE | $task"

@@ -24,7 +24,11 @@ show_heartbeat() {
   fi
   line=$(head -n 1 "$file" | LC_ALL=C tr -d '\000-\037\177')
   status=$(printf '%s\n' "$line" | awk -F' *[|] *' '{ print toupper($3) }')
-  task=$(printf '%s\n' "$line" | awk -F' *[|] *' '{ print substr($4, 1, 160) }')
+  task=$(printf '%s\n' "$line" | LC_ALL=C awk -F' *[|] *' '{
+    # Cut long text without leaving half of a multi-byte character.
+    if (length($4) > 160) { $4 = substr($4, 1, 160); sub(/[\300-\377][\200-\277]*$/, "", $4) }
+    print $4
+  }')
   age=$((NOW - $(file_mtime "$file")))
   [ "$age" -ge 0 ] || age=0
   if [ "$status" = "OFFLINE" ]; then state=OFFLINE
