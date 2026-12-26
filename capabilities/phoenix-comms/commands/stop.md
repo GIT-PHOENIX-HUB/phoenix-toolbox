@@ -1,37 +1,21 @@
 ---
 name: stop
-description: Stop the phoenix-comms heartbeat gracefully via PID file
+description: Stop the phoenix-comms heartbeat and switch comms off
 allowed-tools:
   - Bash
-  - Read
 ---
 
-Stop the running phoenix-comms heartbeat for the current agent.
+Stop the running phoenix-comms heartbeat for Echo and switch comms off.
 
 ## Steps
 
-1. Read the PID file at `~/Phoenix_Local/_GATEWAY/phoenix-comms/.comms_heartbeat_echo.pid`.
-
-2. If the PID file does not exist, report "No heartbeat running" and stop.
-
-3. If the PID file exists, send SIGTERM to the process:
+1. Run the script:
 ```bash
-kill "$(cat ~/Phoenix_Local/_GATEWAY/phoenix-comms/.comms_heartbeat_echo.pid)" 2>/dev/null
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/echo-heartbeat.sh" stop
 ```
 
-4. Remove the COMMS_ACTIVE flag file:
-```bash
-rm -f ~/Phoenix_Local/_GATEWAY/COMMS_ACTIVE
-```
+2. Report the lines it prints. If it says something could NOT be done, say so.
 
-5. Verify the process stopped (give it 2 seconds):
-```bash
-sleep 1 && ! kill -0 "$(cat ~/Phoenix_Local/_GATEWAY/phoenix-comms/.comms_heartbeat_echo.pid 2>/dev/null)" 2>/dev/null && echo "stopped"
-```
+The script always removes the `COMMS_ACTIVE` flag first, also when no heartbeat is running, so that the next session does not start it again. It stops only processes that really are the Echo heartbeat, whatever the PID file says, and checks that they are gone. Do not use `kill` with the number from the PID file: after a crash or restart it may belong to another program.
 
-6. Report:
-   - "Heartbeat stopped"
-   - "COMMS_ACTIVE flag removed"
-   - "HEARTBEAT.echo updated to OFFLINE"
-
-Note: The heartbeat script's trap handler will overwrite HEARTBEAT.echo with an OFFLINE status on shutdown. Do NOT delete the heartbeat file — it gets overwritten, never deleted.
+`HEARTBEAT.echo` is set to OFFLINE. Do NOT delete it: it gets overwritten, never deleted.

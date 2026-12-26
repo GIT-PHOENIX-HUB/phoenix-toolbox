@@ -1,6 +1,6 @@
 {
   "name": "phoenix-comms",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Cross-agent communication via shared LEDGER heartbeats. Enables Echo and Codex to see each other's presence and recent activity without derailing from their own tasks.",
   "author": {
     "name": "Phoenix Echo",
