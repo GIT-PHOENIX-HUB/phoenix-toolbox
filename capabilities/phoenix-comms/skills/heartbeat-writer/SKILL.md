@@ -22,10 +22,20 @@ Write a single heartbeat now, with an up-to-date task description.
 
 2. Sum up the current task in one short sentence. No secrets and no customer details.
 
-3. Run the script with the task between the two `TASK_END` lines. Keep the quotes around the first `TASK_END`, so the shell does not expand anything in the text:
+3. Run the script with the task between the two `TASK_END` lines. Keep the quotes around the first `TASK_END`, so the shell does not expand anything in the text.
+
+   In Claude Code:
 
 ```bash
 bash "${CLAUDE_SKILL_DIR}/scripts/write-heartbeat.sh" echo <<'TASK_END'
+<current task summary>
+TASK_END
+```
+
+   In Codex CLI, `CLAUDE_SKILL_DIR` is not set and the agent name is different. Use the full path of the folder this file is in:
+
+```bash
+bash "<full path to this skill folder>/scripts/write-heartbeat.sh" codex <<'TASK_END'
 <current task summary>
 TASK_END
 ```

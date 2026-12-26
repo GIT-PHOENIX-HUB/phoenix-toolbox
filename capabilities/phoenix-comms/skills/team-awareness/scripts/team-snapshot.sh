@@ -41,13 +41,15 @@ show_heartbeat() {
 
 # LEDGER lines are "TIME | ACTION | DETAIL | AGENT". Some older lines are
 # "TIME | AGENT | ACTION | DETAIL", with or without an outer "|".
+# The whole file is read, so a busy agent cannot push the other one out of view.
+# Only the last 5 entries are kept in memory.
 show_actions() {
   echo "Recent LEDGER actions:"
   if [ ! -f "$LEDGER" ]; then
     echo "  (no LEDGER file)"
     return
   fi
-  tail -n 50 "$LEDGER" | LC_ALL=C tr -d '\000-\010\013-\037\177' | awk -v who="$1" '
+  LC_ALL=C tr -d '\000-\010\013-\037\177' < "$LEDGER" | LC_ALL=C awk -v who="$1" '
     function is_agent(s) { s = tolower(s); return s ~ ("^(phoenix[ _]+)?" who "([ _].*)?$") }
     {
       sub(/^[ \t]*[|][ \t]*/, ""); sub(/[ \t]*[|]?[ \t]*$/, "")
@@ -57,11 +59,11 @@ show_actions() {
       else if (is_agent(f[n])) action = f[2]
       else next
       if (action !~ /^[A-Z][A-Z0-9_-]*$/ || length(action) > 40) action = "(no action name)"
-      found[++c] = "  - " action " (" substr(f[1], 1, 20) ")"
+      found[++c % 5] = "  - " action " (" substr(f[1], 1, 20) ")"
     }
     END {
-      if (!c) { print "  (none in the last 50 LEDGER lines)"; exit }
-      for (i = (c > 5 ? c - 4 : 1); i <= c; i++) print found[i]
+      if (!c) { print "  (none in the LEDGER)"; exit }
+      for (i = (c > 5 ? c - 4 : 1); i <= c; i++) print found[i % 5]
     }'
 }
 
