@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Runs the two hooks and the heartbeat commands with stand-ins.
+# Usage: bash tests/echo-heartbeat.test.sh
+# Uses a temporary home folder and a made-up heartbeat.sh. It never touches the
+# real gateway, and stops only processes that it started.
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+S="$ROOT/scripts/echo-heartbeat.sh"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/comms-test.XXXXXX") || exit 1
+export HOME="$TMP/ho me"
+export PHOENIX_COMMS_WATCH_SECONDS=600
+G="$HOME/Phoenix_Local/_GATEWAY"; C="$G/phoenix-comms"; HB="$C/scripts/heartbeat.sh"
+PIDF="$C/.comms_heartbeat_echo.pid"
+mkdir -p "$C/scripts"
+MINE=""      # stand-in processes started by this test
+finish() {
+  # shellcheck disable=SC2046,SC2086
+  kill $MINE $(running) $(watchers) 2>/dev/null
+  rm -rf "${TMP:?}"
+}
+trap finish EXIT
+pass=0; fail=0; OUT=""
+ok() { if [ "$2" = 1 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); printf 'FAIL: %s\n%s\n\n' "$1" "$OUT"; fi; }
+has() { case "$OUT" in *"$2"*) ok "$1" 1 ;; *) ok "$1: expected [$2]" 0 ;; esac; }
+hasnt() { case "$OUT" in *"$2"*) ok "$1: did not expect [$2]" 0 ;; *) ok "$1" 1 ;; esac; }
+yes() { local what="$1"; shift; if "$@"; then ok "$what" 1; else ok "$what" 0; fi; }
+no() { local what="$1"; shift; if "$@"; then ok "$what" 0; else ok "$what" 1; fi; }
+find_command() { ps -A -ww -o pid=,command= | WANT="$1" awk '{ p = $1; sub(/^ *[0-9]+ +/, ""); if ($0 == ENVIRON["WANT"]) print p }'; }
+running() { find_command "bash $HB"; }
+watchers() { find_command "bash $S watch $G"; }
+count() { [ "$(running | wc -l | tr -d ' ')" = "$1" ]; }
+alive() { kill -0 "$1" 2>/dev/null; }
+# A stand-in for something that keeps running. Sets P.
+sleeper() { sleep 600 & P=$!; disown; MINE="$MINE $P"; }
+start_hook() { OUT=$(PHOENIX_COMMS_SESSION_PID="$1" bash "$S" session-start 2>&1 < /dev/null); }
+end_hook() { OUT=$(printf '{"reason":"%s"}' "${2:-other}" | PHOENIX_COMMS_SESSION_PID="$1" bash "$S" session-end 2>&1); }
+cmd() { OUT=$(printf 'made-up | task\n' | PHOENIX_COMMS_SESSION_PID="$A" bash "$S" "$1" 2>&1); RC=$?; }
+says_offline() { grep -q '| OFFLINE |' "$G/HEARTBEAT.echo"; }
+on() { : > "$G/COMMS_ACTIVE"; }
+
+# Modelled on codex-hooks/heartbeat-codex.sh.
+good_heartbeat() { cat > "$HB" <<'T'
+gateway="$HOME/Phoenix_Local/_GATEWAY"
+echo $$ > "$gateway/phoenix-comms/.comms_heartbeat_echo.pid"
+echo "$PHOENIX_COMMS_INTERVAL" > "$gateway/interval-used"
+trap 'echo "t | echo | OFFLINE | own" > "$gateway/HEARTBEAT.echo"; rm -f "$gateway/phoenix-comms/.comms_heartbeat_echo.pid"; exit 0' TERM INT
+while true; do echo "t | echo | ALIVE | $PHOENIX_COMMS_TASK" > "$gateway/HEARTBEAT.echo"; sleep "$PHOENIX_COMMS_INTERVAL"; done
+T
+}
+good_heartbeat
+sleeper; A=$P; sleeper; B=$P
+
+# --- Off by default ---
+before=$(find "$HOME" | sort)
+start_hook "$A"; has "off" "inactive (no COMMS_ACTIVE flag)"; yes "off: nothing started" count 0
+end_hook "$A"
+yes "off: no file written" [ "$before" = "$(find "$HOME" | sort)" ]
+
+# --- Sessions ---
+on
+start_hook "$A"; has "first session" "Heartbeat started (PID: "; yes "first session: one heartbeat" count 1
+start_hook "$B"; has "second session" "already running"; yes "second session: still one" count 1
+end_hook "$A"; yes "one of two closed: still running" count 1
+end_hook "$B" clear; yes "/clear: still running" count 1
+t=$(date +%s); end_hook "$B"; t=$(($(date +%s) - t))
+yes "last one closed: stopped" count 0; yes "last one closed: OFFLINE" says_offline
+yes "session end is quick" [ "$t" -le 1 ]
+yes "flag stays for the next session" [ -f "$G/COMMS_ACTIVE" ]
+
+pids=""
+for i in 1 2 3 4 5 6 7 8; do PHOENIX_COMMS_SESSION_PID=$A bash "$S" session-start > "$TMP/o$i" 2>&1 < /dev/null & pids="$pids $!"; done
+# shellcheck disable=SC2086
+wait $pids
+OUT=$(cat "$TMP"/o?); yes "8 at once: one heartbeat" count 1
+yes "8 at once: one watcher" [ "$(watchers | wc -l | tr -d ' ')" = 1 ]
+yes "8 at once: PID file is right" [ "$(cat "$PIDF")" = "$(running)" ]
+
+cmd stop; has "stop" "Heartbeat stopped (was PID: "; yes "stop: none left" count 0
+no "stop: flag gone" [ -e "$G/COMMS_ACTIVE" ]; yes "stop: OFFLINE" says_offline
+
+# --- Crash: the session is gone and no SessionEnd hook ran ---
+# shellcheck disable=SC2046
+kill $(watchers) 2>/dev/null
+end_hook "$A"; on; sleeper; X=$P      # A was still open until here
+export PHOENIX_COMMS_WATCH_SECONDS=1
+start_hook "$X"; sleep 2; yes "session open: watcher leaves it alone" count 1
+kill -9 "$X"
+i=0; while ! count 0 && [ $i -lt 60 ]; do sleep 0.1; i=$((i + 1)); done
+yes "session killed: heartbeat stops" count 0; yes "session killed: OFFLINE" says_offline
+sleep 1.5; yes "session killed: watcher ends too" [ -z "$(watchers)" ]
+
+# --- PID file that is old or wrong ---
+sleeper; OTHER=$P
+for bad in "$OTHER" 0 1 -1 "" abc 99999999999999; do
+  echo "$bad" > "$PIDF"; on
+  cmd stop; has "stop with PID file [$bad]" "No heartbeat running"; yes "stop with PID file [$bad]: other program untouched" alive "$OTHER"
+  echo "$bad" > "$PIDF"; on
+  start_hook "$A"; has "start with PID file [$bad]" "Heartbeat started"; yes "start with PID file [$bad]" count 1
+  cmd stop
+done
+tail -f "$HB" > /dev/null & LOOKALIKE=$!; disown; MINE="$MINE $LOOKALIKE"
+echo "$LOOKALIKE" > "$PIDF"; cmd stop; yes "a program that only reads heartbeat.sh is untouched" alive "$LOOKALIKE"
+
+# --- Heartbeats the PID file does not know, and one that belongs to Codex ---
+for i in 1 2 3; do PHOENIX_COMMS_INTERVAL=600 PHOENIX_COMMS_TASK=x bash "$HB" & CODEX=$!; disown; done
+sleep 0.3; echo "$CODEX" > "$C/.comms_heartbeat_codex.pid"
+rm -f "$PIDF"; on
+start_hook "$A"; has "lost PID file: found again" "already running"; yes "lost PID file: none added" count 3
+cmd stop; yes "stop reaches all of ours" count 1; yes "stop leaves the Codex one" alive "$CODEX"
+rm "$C/.comms_heartbeat_codex.pid"; cmd stop; yes "cleared" count 0
+
+# --- stop always switches comms off ---
+rm -f "$PIDF"; on; echo 't | echo | ALIVE | old' > "$G/HEARTBEAT.echo"
+cmd stop; has "stop without heartbeat" "No heartbeat running"; no "stop without heartbeat: flag gone" [ -e "$G/COMMS_ACTIVE" ]
+yes "stop corrects an old ALIVE" says_offline
+echo 'trap "" TERM; while :; do sleep 600; done' > "$HB"
+cmd start; yes "stubborn one runs" count 1; cmd stop; has "stubborn one" "Heartbeat stopped"; yes "stubborn one is stopped" count 0
+
+# --- start reports what happened ---
+echo 'exit 1' > "$HB"; on
+start_hook "$A"; has "dies at once" "stopped straight away"; hasnt "dies at once" "Heartbeat started"
+no "dies at once: no PID file" [ -e "$PIDF" ]
+rm "$G/COMMS_ACTIVE"; cmd start; yes "failed start: exit 1" [ "$RC" = 1 ]; no "failed start: comms stay off" [ -e "$G/COMMS_ACTIVE" ]
+rm "$HB"; on; start_hook "$A"; has "no heartbeat.sh" "is missing from the gateway folder"
+good_heartbeat; rm "$G/COMMS_ACTIVE"
+cmd start; has "start" "COMMS_ACTIVE flag set"; yes "start: flag" [ -f "$G/COMMS_ACTIVE" ]
+yes "start: task is one field" grep -q '| made-up   task' "$G/HEARTBEAT.echo"
+cmd status; has "status" "Comms: ON"; has "status" "Echo heartbeat PID: $(running)"; cmd stop
+
+# --- Interval ---
+for v in "" abc 5m 0 14 901 -30 "30; id" 99999999; do
+  printf '%s\n' "$v" > "$C/.comms_interval"; on
+  start_hook "$A"; has "interval [$v]: said" "Using 900"; yes "interval [$v]: 900 used" [ "$(cat "$G/interval-used")" = 900 ]; cmd stop
+done
+for v in 15 060 900; do
+  echo "$v" > "$C/.comms_interval"; on
+  start_hook "$A"; hasnt "interval [$v]" "Using 900"; yes "interval [$v]: used" [ "$(cat "$G/interval-used")" = $((10#$v)) ]; cmd stop
+done
+rm "$C/.comms_interval"
+
+# --- Old locks ---
+sleeper
+for owner in "$P" 99999 junk; do
+  ln -s "$owner" "$C/.comms_lock_echo"; on
+  start_hook "$A"; has "old lock [$owner]" "Heartbeat started"; cmd stop
+done
+no "no lock left behind" [ -L "$C/.comms_lock_echo" ]
+
+# --- Text shown at session start ---
+on
+printf '%s\n' '2026-01-01 | Codex | Session-End | SECRET one' '2026-01-02 | Codex | PHASE_2 | SECRET two' '2026-01-03 | DEPLOY-1 | SECRET three | Codex' > "$G/LEDGER.md"
+{ printf 't | codex | ALIVE | \033[31m'; head -c 10000000 /dev/zero | tr '\0' x; } > "$G/HEARTBEAT.codex"
+start_hook "$A"
+hasnt "no detail text" "SECRET"; hasnt "no mixed-case action" "Session-End"
+has "action with a digit" "- PHASE_2 "; has "action with a hyphen" "- DEPLOY-1 "
+yes "10 MB Codex heartbeat: short output" [ ${#OUT} -lt 1500 ]
+no "no control characters" grep -q "$(printf '\033')" <<< "$OUT"
+{ head -c 100000000 /dev/zero | tr '\0' x; echo; echo '2026-01-04 | Codex | LAST | z'; } >> "$G/LEDGER.md"
+t=$(date +%s); start_hook "$A"; t=$(($(date +%s) - t)); has "100 MB line in the LEDGER" "- LAST "; yes "100 MB line: quick" [ "$t" -le 2 ]
+cmd stop
+head -c 100 "$G/LEDGER.md" > "$TMP/short"; cat "$TMP/short" > "$G/LEDGER.md"
+OUT=$(bash "$ROOT/skills/team-awareness/scripts/team-snapshot.sh"); has "full snapshot still works" "─── Echo ───"; has "full snapshot still works" "─── Codex ───"
+
+yes "nothing left running" count 0
+echo "passed: $pass, failed: $fail"
+[ "$fail" = 0 ]

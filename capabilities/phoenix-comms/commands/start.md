@@ -3,35 +3,21 @@ name: start
 description: Start the phoenix-comms heartbeat — writes presence to HEARTBEAT.echo on a configurable interval
 allowed-tools:
   - Bash
-  - Read
-  - Write
 ---
 
-Launch the phoenix-comms heartbeat background process for the current agent.
+Launch the phoenix-comms heartbeat background process for Echo and switch comms on.
 
 ## Steps
 
-1. Check if a heartbeat is already running by reading the PID file at `~/Phoenix_Local/_GATEWAY/phoenix-comms/.comms_heartbeat_echo.pid`. If the PID file exists and the process is alive (`kill -0`), report "Heartbeat already running (PID: X)" and stop.
+1. Sum up the current task in one short sentence. No secrets and no customer details.
 
-2. Determine the heartbeat interval. Read `~/Phoenix_Local/_GATEWAY/phoenix-comms/.comms_interval` if it exists — the file contains a number in seconds. Default to 900 (15 minutes) if the file does not exist.
-
-3. Get a brief description of the current task (1 sentence max) to include in heartbeat writes. Use whatever context is available from the current conversation.
-
-4. Launch the heartbeat script as a background process using Bash:
+2. Run the script with the task between the two `TASK_END` lines. Keep the quotes around the first `TASK_END`, so the shell does not expand anything in the text:
 ```bash
-PHOENIX_COMMS_AGENT=echo \
-PHOENIX_COMMS_INTERVAL=<interval> \
-PHOENIX_COMMS_TASK="<current task summary>" \
-nohup bash ~/Phoenix_Local/_GATEWAY/phoenix-comms/scripts/heartbeat.sh \
-  > /dev/null 2>&1 &
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/echo-heartbeat.sh" start <<'TASK_END'
+<current task summary>
+TASK_END
 ```
 
-5. Create the flag file to signal comms are active:
-```bash
-touch ~/Phoenix_Local/_GATEWAY/COMMS_ACTIVE
-```
+3. Report the lines it prints. If it says the heartbeat was not started, pass that on. Comms then stay as they were.
 
-6. Verify the PID file was created and the process is running. Report:
-   - "Heartbeat started (PID: X, interval: Ys)"
-   - "COMMS_ACTIVE flag set"
-   - "Writing to: _GATEWAY/HEARTBEAT.echo"
+The script reads the interval from `.comms_interval` (15 to 900 seconds, otherwise 900), allows only one heartbeat at a time, and sets the `COMMS_ACTIVE` flag only after it has seen the heartbeat running. While the flag is set, each new session starts the heartbeat if it is not running. The heartbeat stops when the last Claude Code session that used it closes.

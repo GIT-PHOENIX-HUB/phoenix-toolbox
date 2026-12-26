@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # Phoenix Comms — read-only snapshot of both agents.
 # Prints heartbeat state plus the last 5 LEDGER action names per agent.
+# With "echo" or "codex" as argument: that agent only, from the end of the
+# LEDGER only, so it stays quick. The SessionStart hook uses this.
 # Works with macOS bash 3.2 / BSD tools and with Linux / GNU tools.
 set -u
 
 GATEWAY="$HOME/Phoenix_Local/_GATEWAY"
 LEDGER="$GATEWAY/LEDGER.md"
 NOW=$(date +%s)
+ONE="${1:-}"
+case "$ONE" in ''|echo|codex) ;; *) echo "Usage: team-snapshot.sh [echo|codex]" >&2; exit 2 ;; esac
 
-interval=$(head -n 1 "$GATEWAY/phoenix-comms/.comms_interval" 2>/dev/null | tr -cd '0-9' | cut -c1-6)
-[ -n "$interval" ] || interval=900
+# Seconds from 15 to 900, as /phoenix-comms:config writes it. Otherwise 900.
+interval=$(head -c 64 "$GATEWAY/phoenix-comms/.comms_interval" 2>/dev/null | head -n 1 | tr -d ' \t\r')
+case "$interval" in ''|*[!0-9]*|???????*) interval=900 ;; esac
 interval=$((10#$interval))
-[ "$interval" -gt 0 ] || interval=900
+if [ "$interval" -lt 15 ] || [ "$interval" -gt 900 ]; then interval=900; fi
 
 # GNU form first: on Linux "stat -f" means something else and prints junk.
 file_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
@@ -22,7 +27,7 @@ show_heartbeat() {
     echo "Heartbeat: NO HEARTBEAT"
     return
   fi
-  line=$(head -n 1 "$file" | LC_ALL=C tr -d '\000-\037\177')
+  line=$(head -c 4096 "$file" | head -n 1 | LC_ALL=C tr -d '\000-\037\177')
   status=$(printf '%s\n' "$line" | awk -F' *[|] *' '{ print toupper($3) }')
   task=$(printf '%s\n' "$line" | LC_ALL=C awk -F' *[|] *' '{
     # Cut long text without leaving half of a multi-byte character.
@@ -39,9 +44,18 @@ show_heartbeat() {
   echo "Task: ${task:-unknown}"
 }
 
+# All of it. For one agent: the last 200 KB, from the first whole line on.
+read_ledger() {
+  if [ -n "$ONE" ] && [ "$(wc -c < "$LEDGER")" -gt 200000 ]; then
+    tail -c 200000 "$LEDGER" | LC_ALL=C sed 1d
+  else
+    cat "$LEDGER"
+  fi
+}
+
 # LEDGER lines are "TIME | ACTION | DETAIL | AGENT". Some older lines are
 # "TIME | AGENT | ACTION | DETAIL", with or without an outer "|".
-# The whole file is read, so a busy agent cannot push the other one out of view.
+# For both agents the whole file is read, so a busy agent cannot push the other one out of view.
 # Only the last 5 entries are kept in memory.
 show_actions() {
   echo "Recent LEDGER actions:"
@@ -49,7 +63,7 @@ show_actions() {
     echo "  (no LEDGER file)"
     return
   fi
-  LC_ALL=C tr -d '\000-\010\013-\037\177' < "$LEDGER" | LC_ALL=C awk -v who="$1" '
+  read_ledger | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C awk -v who="$1" '
     function is_agent(s) { s = tolower(s); return s ~ ("^(phoenix[ _]+)?" who "([ _].*)?$") }
     {
       sub(/^[ \t]*[|][ \t]*/, ""); sub(/[ \t]*[|]?[ \t]*$/, "")
@@ -66,6 +80,13 @@ show_actions() {
       for (i = (c > 5 ? c - 4 : 1); i <= c; i++) print found[i % 5]
     }'
 }
+
+if [ -n "$ONE" ]; then
+  if [ "$ONE" = codex ]; then echo "Codex"; else echo "Echo"; fi
+  show_heartbeat "$ONE"
+  show_actions "$ONE"
+  exit 0
+fi
 
 echo "══════════════════════════════════════════════════════"
 echo "  PHOENIX TEAM AWARENESS"

@@ -17,15 +17,12 @@ Show the current state of the phoenix-comms system — who's alive, heartbeat ag
    - Calculate the age of the file using: `stat -f %m <file>` to get modification time, compare to `date +%s`
    - Classify: age < 2x interval = ALIVE, age > 2x interval = STALE, file missing = NO HEARTBEAT
 
-3. Check if the Echo heartbeat PID is still running:
+3. Check the Echo heartbeat process and the interval in use:
 ```bash
-pid_file=~/Phoenix_Local/_GATEWAY/phoenix-comms/.comms_heartbeat_echo.pid
-if [ -f "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
-  echo "process running"
-fi
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/echo-heartbeat.sh" status
 ```
 
-4. Read the configured interval from `~/Phoenix_Local/_GATEWAY/phoenix-comms/.comms_interval` (default 900s / 15m).
+4. Use the interval it prints for step 2.
 
 5. Present as a compact status block:
 

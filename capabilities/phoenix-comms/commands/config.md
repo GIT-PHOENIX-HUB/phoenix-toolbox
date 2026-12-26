@@ -25,6 +25,6 @@ Configure the phoenix-comms heartbeat interval.
 echo "<seconds>" > ~/Phoenix_Local/_GATEWAY/phoenix-comms/.comms_interval
 ```
 
-4. If a heartbeat is currently running (PID file exists and process alive), warn: "Heartbeat is running at the old interval. Run /comms:stop then /comms:start to apply the new interval."
+4. If a heartbeat is currently running (`bash "${CLAUDE_PLUGIN_ROOT}/scripts/echo-heartbeat.sh" status` prints a PID), warn: "Heartbeat is running at the old interval. Run /comms:stop then /comms:start to apply the new interval."
 
 5. Report: "Interval set to Xs (Xm Ys). Will take effect on next /comms:start."
