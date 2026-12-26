@@ -31,7 +31,18 @@ Echo Persistence is the core system that maintains Phoenix Echo's identity, memo
 
 `hooks/session-start-check.sh` prints the gateway status, the last 3 LEDGER entries, and up to 10 open P0 and P1 tasks from `MASTER_TODO.md` in the gateway folder, P0 first.
 
-A task is a heading such as `### T-12: Title` with `Status:` and `Priority:` lines below it, in any order. A missing colon after the number is accepted. Tasks marked done, complete, closed, resolved or cancelled are left out. If there is no `MASTER_TODO.md`, nothing is printed about tasks.
+A task is a heading such as `### T-12: Title` with `Status:` and `Priority:` lines below it, in any order. `T-7a`, `T-8.1`, `[T-10]`, a missing colon and emoji before a label are accepted.
+
+The hook is built so that an urgent task is never left out silently:
+
+- **Hidden:** only a task whose status is clearly finished: done, complete, closed, resolved, cancelled, shipped, merged, fixed, archived, wontfix, finished, superseded, `[x]` or a tick. A date, a PR or commit number, or `(was 80%)` beside the word is fine. Any other words, such as `DONE pending sign-off`, keep the task in the list.
+- **Two `Status:` lines:** the task is hidden only if all of them are finished. Otherwise it shows both, as `[OPEN, later DONE]`.
+- **Priority:** `P2 (was P0)` counts as P2. `CRITICAL` and `URGENT` are listed with P0, and `HIGH` with P1.
+- **Not understood:** other lines that mention P0 or P1, such as table rows, are counted, and the first 3 are shown with their line numbers. The hook also says when a code block is never closed, when a code block mentions P0 or P1, when open tasks have no priority, and when the file is longer than the 5 MB it reads.
+
+Text from the LEDGER and the task list is printed between START and END lines that say it is information, not instructions.
+
+If there is no `MASTER_TODO.md`, nothing is printed about tasks.
 
 The hook looks in `~/Phoenix_Local/_GATEWAY`. Set `GATEWAY_PATH` to use another folder.
 
