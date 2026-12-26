@@ -13,7 +13,7 @@ Wraps the full Service Fusion API surface into structured commands, a skill with
 | Commands | 6 | sf-briefing, sf-customers, sf-estimate, sf-jobs, sf-pricebook, sf-schedule |
 | Skills | 1 | servicefusion-operations (6 reference files) |
 | Agents | 1 | sf-operations-agent |
-| Hooks | 0 | -- |
+| Hooks | 1 | SessionStart: warns if the server file is missing |
 
 ## Commands
 
@@ -34,6 +34,12 @@ Symlink or copy this folder to `~/.claude/plugins/servicefusion/`
 
 - External `servicefusion` MCP server (OAuth 2.0 via Azure Key Vault -- NOT API key)
 - Includes `PLUGIN_DEVELOPMENT_GUIDE.md` as team reference
+
+The server code is not in this repo. `.mcp.json` looks for a built copy in `~/GitHub/phoenix-ai-core-staging`. If yours is somewhere else, set `PHOENIX_AI_CORE_DIR` to that folder (full path) before starting Claude Code.
+
+If the server is not in that layout, set `SERVICEFUSION_MCP_PATH` to the full path of the server file itself, for example `<your folder>/current/packages/mcp-server/dist/index.js`. It is used before `PHOENIX_AI_CORE_DIR`. A session-start check says so if a server file is missing. Apps opened from the Dock may not see settings made in a Terminal profile. Claude Code remembers a recent failure for a while: if a server still shows as failed after you fix the path, reconnect it with `/mcp`.
+
+Test the start script with `bash tests/start-server.test.sh`. It starts no real server.
 
 ## Status
 

@@ -1,14 +1,10 @@
 {
   "rexel": {
-    "command": "node",
-    "args": ["/Users/shanewarehime/GitHub/phoenix-ai-core-staging/packages/rexel-mcp-server/dist/index.js"],
-    "env": {
-      "REXEL_DATA_PATH": "/Users/shanewarehime/GitHub/phoenix-ai-core-staging/packages/rexel-mcp-server/dist/data/rexel-skus.json",
-      "PRICEBOOK_DATA_PATH": "/Users/shanewarehime/GitHub/phoenix-ai-core-staging/packages/pricebook-mcp-server/dist/data/all-tiers.json"
-    }
+    "command": "sh",
+    "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/start-server.sh", "rexel"]
   },
   "pricebook": {
-    "command": "node",
-    "args": ["/Users/shanewarehime/GitHub/phoenix-ai-core-staging/packages/pricebook-mcp-server/dist/index.js"]
+    "command": "sh",
+    "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/start-server.sh", "pricebook"]
   }
 }

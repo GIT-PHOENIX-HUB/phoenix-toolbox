@@ -1,4 +1,17 @@
 {
-  "description": "Service Fusion plugin hooks — optional session-start briefing reminder",
-  "hooks": {}
+  "description": "Service Fusion plugin hooks - says at session start if the MCP server is missing",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/start-server.sh\" check",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
 }
