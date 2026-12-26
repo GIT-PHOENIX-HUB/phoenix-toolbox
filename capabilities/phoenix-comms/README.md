@@ -43,8 +43,9 @@ Comms are off until `/comms:start` sets the `COMMS_ACTIVE` flag. Without the fla
 - One heartbeat at a time, also when several sessions open together.
 - It stops when the last Claude Code session that used it closes. A session that was already open before comms were switched on is not counted. After a crash, a small watcher process stops it within about a minute.
 - Only a process that runs exactly the gateway's `heartbeat.sh` is trusted or stopped. An old PID file does no harm.
+- If the folder is moved, or the disk is full or read-only, nothing new starts, but a running heartbeat can still be stopped. Stop then says what it could not change.
 
-Test it with `bash tests/echo-heartbeat.test.sh`. The test uses a temporary home folder and a made-up heartbeat, and takes about a minute.
+Test it with `bash tests/echo-heartbeat.test.sh`. The test uses a temporary home folder and a made-up heartbeat, and takes about two minutes. `bash tests/heartbeat-codex.test.sh` tests the two Codex hooks. If you copied those to `~/.codex/hooks/` earlier, copy them again after an update.
 
 ## Installation
 

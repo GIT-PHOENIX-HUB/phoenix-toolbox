@@ -56,23 +56,30 @@ echo "════════════════════════�
 echo
 
 # Start heartbeat if not already running
-INTERVAL=$(cat "$INTERVAL_FILE" 2>/dev/null || echo 900)
+INTERVAL=$(head -n 1 "$INTERVAL_FILE" 2>/dev/null)
+# Without a usable number the loop would run without a pause.
+case "$INTERVAL" in ''|0*|*[!0-9]*) INTERVAL=900 ;; esac
 
 if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
   echo "Heartbeat already running (PID: $(cat "$PID_FILE"))"
 else
   # Inline heartbeat loop (no dependency on scripts/ path)
   (
-    echo $$ > "$PID_FILE"
-    trap 'printf "%s | codex | OFFLINE | heartbeat stopped\n" "$(date "+%Y-%m-%d %H:%M:%S %Z")" > "$HEARTBEAT_FILE"; rm -f "$PID_FILE"; exit 0' SIGTERM SIGINT SIGHUP
+    nap=""
+    trap '[ -z "$nap" ] || kill "$nap" 2>/dev/null; printf "%s | codex | OFFLINE | heartbeat stopped\n" "$(date "+%Y-%m-%d %H:%M:%S %Z")" > "$HEARTBEAT_FILE"; rm -f "$PID_FILE"; exit 0' SIGTERM SIGINT SIGHUP
     session_id="${CODEX_SESSION_ID:-${CODEX_THREAD_ID:-n/a}}"
     while true; do
       printf '%s | codex | ALIVE | session=%s\n' \
         "$(date '+%Y-%m-%d %H:%M:%S %Z')" \
         "$session_id" > "$HEARTBEAT_FILE"
-      sleep "$INTERVAL"
+      # bash acts on a signal during "wait", but not during a plain "sleep".
+      sleep "$INTERVAL" & nap=$!
+      wait "$nap"
     done
-  ) &
+  ) > /dev/null 2>&1 < /dev/null &
+  # Not $$ inside the brackets: that is the PID of this script, which ends now.
+  pid=$!
+  echo "$pid" > "$PID_FILE"
   disown
-  echo "Heartbeat started (PID: $!, interval: ${INTERVAL}s)"
+  echo "Heartbeat started (PID: $pid, interval: ${INTERVAL}s)"
 fi

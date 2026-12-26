@@ -26,7 +26,7 @@ has() { case "$OUT" in *"$2"*) ok "$1" 1 ;; *) ok "$1: expected [$2]" 0 ;; esac;
 hasnt() { case "$OUT" in *"$2"*) ok "$1: did not expect [$2]" 0 ;; *) ok "$1" 1 ;; esac; }
 yes() { local what="$1"; shift; if "$@"; then ok "$what" 1; else ok "$what" 0; fi; }
 no() { local what="$1"; shift; if "$@"; then ok "$what" 0; else ok "$what" 1; fi; }
-find_command() { ps -A -ww -o pid=,command= | WANT="$1" awk '{ p = $1; sub(/^ *[0-9]+ +/, ""); if ($0 == ENVIRON["WANT"]) print p }'; }
+find_command() { ps -A -ww -o pid=,command= | WANT="$1" awk '{ p = $1; sub(/^ *[0-9]+ +/, ""); if ($0 == ENVIRON["WANT"] || index($0, ENVIRON["WANT"] " ") == 1) print p }'; }
 running() { find_command "bash $HB"; }
 watchers() { find_command "bash $S watch $G"; }
 count() { [ "$(running | wc -l | tr -d ' ')" = "$1" ]; }
@@ -135,6 +135,59 @@ cmd start; mv "$C" "$TMP/moved"; cmd stop
 has "folder gone" "Heartbeat stopped (was PID: "; yes "folder gone: none left" count 0
 cmd stop; has "folder gone, nothing running" "No heartbeat running"
 mv "$TMP/moved" "$C"
+
+# --- The folder is moved, or cannot be written, while the heartbeat runs ---
+gone() { i=0; while ! count 0 && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; }
+end_hook "$A"
+# shellcheck disable=SC2046
+kill $(watchers) 2>/dev/null
+good_heartbeat; on; sleeper; X=$P; start_hook "$X"; mv "$C" "$TMP/moved"
+sleep 2.5; yes "folder moved: runs on while the session is open" count 1
+kill -9 "$X"; gone; yes "folder moved, session killed: heartbeat stops" count 0
+sleep 1.5; yes "folder moved: watcher ends too" [ -z "$(watchers)" ]
+mv "$TMP/moved" "$C"
+
+lock_disk() { chmod a-w "$C" "$C/.comms_sessions_echo" "$G" "$G/HEARTBEAT.echo" "$PIDF"; }
+free_disk() { chmod u+w "$C" "$C/.comms_sessions_echo" "$G" "$G/HEARTBEAT.echo" "$PIDF" 2>/dev/null; }
+if [ "$(id -u)" != 0 ]; then
+  on; sleeper; X=$P; start_hook "$X"; lock_disk
+  sleep 2.5; yes "read-only: runs on while the session is open" count 1
+  kill -9 "$X"; gone; yes "read-only, session killed: heartbeat stops" count 0; free_disk
+  sleep 1.5
+  on; sleeper; X=$P; start_hook "$X"; lock_disk; end_hook "$X"; yes "read-only, session closed: heartbeat stops" count 0; free_disk
+  kill -9 "$X"      # the session ends right after its hook
+  on; start_hook "$A"; lock_disk; cmd stop
+  yes "read-only: stop still stops it" count 0; has "read-only: stop says so" "Heartbeat stopped (was PID: "
+  has "read-only: failure is reported" "flag could NOT be removed"; hasnt "read-only" "flag removed"
+  has "read-only: old ALIVE is reported" "could NOT be changed to OFFLINE"; hasnt "read-only" "says OFFLINE"
+  hasnt "read-only" "Permission denied"; yes "read-only: exit 1" [ "$RC" = 1 ]
+  start_hook "$A"; has "read-only: start says so" "cannot write in the phoenix-comms folder"; yes "read-only: nothing started" count 0
+  free_disk; cmd stop; yes "writable again: stop works" [ "$RC" = 0 ]
+  # A session record that cannot be written (as with a full disk).
+  end_hook "$A"; chmod a-w "$C/.comms_sessions_echo"; on; sleeper; X=$P; start_hook "$X"
+  yes "no record: started, with watcher" [ -n "$(watchers)" ]; sleep 2.5; yes "no record: runs on while open" count 1
+  kill -9 "$X"; gone; yes "no record, session killed: heartbeat stops" count 0
+  chmod u+w "$C/.comms_sessions_echo"; sleep 1.5
+fi
+# Another process holds the lock: stop must not go ahead.
+on; start_hook "$A"
+printf 'sleep 600\n' > "$TMP/echo-heartbeat.sh"; bash "$TMP/echo-heartbeat.sh" & P=$!; disown; MINE="$MINE $P $(sleep 0.2; pgrep -P $P)"
+ln -s "$P" "$C/.comms_lock_echo"; cmd stop; has "lock is held" "Heartbeat NOT stopped"; yes "lock is held: exit 1" [ "$RC" = 1 ]
+rm "$C/.comms_lock_echo"; cmd stop; yes "lock is free: stopped" count 0
+
+# --- The computer changes time zone ---
+end_hook "$A"; R="$C/.comms_sessions_echo"; on
+TZ=America/Los_Angeles start_hook "$A"; TZ=America/Los_Angeles start_hook "$B"
+TZ=Asia/Tokyo end_hook "$B"; yes "other time zone: open session still counts" count 1; yes "other time zone: record kept" [ -s "$R/$A" ]
+TZ=Asia/Tokyo end_hook "$A"; yes "other time zone: stops when closed" count 0
+# A record from an earlier version is in local time, without "UTC".
+sleeper; X=$P; start_hook "$B"
+TZ=America/Los_Angeles LC_ALL=C ps -o lstart= -p "$A" > "$R/$A"; TZ=America/Los_Angeles LC_ALL=C ps -o lstart= -p "$X" > "$R/$X"
+end_hook "$B"; yes "old record: open session still counts" count 1
+kill -9 "$X"; end_hook "$A"; yes "old record: closed ones do not count" count 0; no "old record: cleared" [ -e "$R/$X" ]
+on; start_hook "$B"; echo "UTC Thu Jan  1 00:00:00 1970" > "$R/$A"
+end_hook "$B"; yes "number used again by another program does not count" count 0
+cmd stop
 
 # --- start reports what happened ---
 echo 'exit 1' > "$HB"; on
