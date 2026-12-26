@@ -169,6 +169,21 @@ if [ "$(id -u)" != 0 ]; then
   kill -9 "$X"; gone; yes "no record, session killed: heartbeat stops" count 0
   chmod u+w "$C/.comms_sessions_echo"; sleep 1.5
 fi
+# The record of a SECOND session cannot be written: it still counts.
+if [ "$(id -u)" != 0 ]; then
+  R="$C/.comms_sessions_echo"
+  # The first session closes with its hook, then the second one is killed.
+  on; sleeper; X=$P; sleeper; Y=$P; start_hook "$X"; chmod a-w "$R"; start_hook "$Y"
+  has "second has no record" "already running"; no "second has no record: really none" [ -e "$R/$Y" ]
+  start_hook "$Y"; yes "second has no record: one more watcher, not two" [ "$(watchers | wc -l | tr -d ' ')" = 2 ]
+  chmod u+w "$R"; end_hook "$X"; kill -9 "$X"
+  yes "second has no record, first closed: runs on" count 1; sleep 2.5; yes "second has no record, first closed: still runs" count 1
+  kill -9 "$Y"; gone; yes "second has no record, both gone: stops" count 0; sleep 1.5; yes "second has no record: watchers end" [ -z "$(watchers)" ]
+  # The first session crashes, then the second one closes with its hook.
+  on; sleeper; X=$P; sleeper; Y=$P; start_hook "$X"; chmod a-w "$R"; start_hook "$Y"; chmod u+w "$R"
+  kill -9 "$X"; sleep 2.5; yes "second has no record, first crashed: runs on" count 1
+  end_hook "$Y"; yes "second has no record, closed last: stops" count 0; kill -9 "$Y"; sleep 1.5
+fi
 # Another process holds the lock: stop must not go ahead.
 on; start_hook "$A"
 printf 'sleep 600\n' > "$TMP/echo-heartbeat.sh"; bash "$TMP/echo-heartbeat.sh" & P=$!; disown; MINE="$MINE $P $(sleep 0.2; pgrep -P $P)"
