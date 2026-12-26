@@ -1,10 +1,7 @@
 {
   "servicefusion": {
     "command": "sh",
-    "args": [
-      "-c",
-      "exec node --experimental-specifier-resolution=node \"${PHOENIX_AI_CORE_DIR:-$HOME/GitHub/phoenix-ai-core-staging}/packages/servicefusion-mcp/dist/index.js\""
-    ],
+    "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/start-server.sh"],
     "env": {
       "AZURE_KEY_VAULT_URI": "https://phoenixaaivault.vault.azure.net/"
     }

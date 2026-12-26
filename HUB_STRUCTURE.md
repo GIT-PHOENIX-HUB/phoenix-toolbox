@@ -114,13 +114,16 @@ Staging. Items land here when extracted from other repos until they are validate
 
 ---
 
-## MCP Server Paths (MacBook-specific)
+## MCP Server Paths
 
-Both embedded MCP `.mcp.json` files point to:
-```
-/Users/shanewarehime/GitHub/phoenix-ai-core-staging/packages/
-```
-These paths are MacBook-local. Studio and VPS will need updated paths or a shared mount.
+The Rexel, pricebook and Service Fusion servers are not in this repo. Each plugin starts them through its own `scripts/start-server.sh`, so no file needs editing per Mac.
+
+| Setting | Used for | If not set |
+|---------|----------|------------|
+| `PHOENIX_AI_CORE_DIR` | Folder that holds `packages/` for all three servers (full path) | `~/GitHub/phoenix-ai-core-staging` |
+| `SERVICEFUSION_MCP_PATH` | Service Fusion server file itself (full path). Used first | Path inside the folder above |
+
+If a server file is missing, the plugin says so at session start and names the setting.
 
 ---
 
