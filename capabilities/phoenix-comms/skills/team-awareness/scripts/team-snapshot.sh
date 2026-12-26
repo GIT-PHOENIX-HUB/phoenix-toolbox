@@ -44,10 +44,11 @@ show_heartbeat() {
   echo "Task: ${task:-unknown}"
 }
 
-# All of it. For one agent: the last 200 KB, from the first whole line on.
+# read_ledger BYTES: the end of the LEDGER, from the first whole line on.
+# Without BYTES, or if the LEDGER is shorter: all of it.
 read_ledger() {
-  if [ -n "$ONE" ] && [ "$(wc -c < "$LEDGER")" -gt 200000 ]; then
-    tail -c 200000 "$LEDGER" | LC_ALL=C sed 1d
+  if [ -n "$1" ] && [ "$LEDGER_SIZE" -gt "$1" ]; then
+    tail -c "$1" "$LEDGER" | LC_ALL=C sed 1d
   else
     cat "$LEDGER"
   fi
@@ -57,13 +58,32 @@ read_ledger() {
 # "TIME | AGENT | ACTION | DETAIL", with or without an outer "|".
 # For both agents the whole file is read, so a busy agent cannot push the other one out of view.
 # Only the last 5 entries are kept in memory.
+# For one agent: the last 200 KB, and the last 5 MB if that has fewer than 5.
 show_actions() {
+  local found
   echo "Recent LEDGER actions:"
   if [ ! -f "$LEDGER" ]; then
     echo "  (no LEDGER file)"
     return
   fi
-  read_ledger | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C awk -v who="$1" '
+  LEDGER_SIZE=$(wc -c < "$LEDGER" | tr -d ' ')
+  if [ -z "$ONE" ]; then
+    found=$(last_actions "$1" "")
+  else
+    found=$(last_actions "$1" 200000)
+    if [ "$LEDGER_SIZE" -gt 200000 ] && [ "$(printf '%s\n' "$found" | wc -l)" -lt 5 ]; then
+      found=$(last_actions "$1" 5000000)
+    fi
+  fi
+  if [ -n "$found" ]; then printf '%s\n' "$found"
+  elif [ -n "$ONE" ] && [ "$LEDGER_SIZE" -gt 5000000 ]; then echo "  (none in the last 5 MB of the LEDGER)"
+  else echo "  (none in the LEDGER)"
+  fi
+}
+
+# last_actions AGENT BYTES
+last_actions() {
+  read_ledger "$2" | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C awk -v who="$1" '
     function is_agent(s) { s = tolower(s); return s ~ ("^(phoenix[ _]+)?" who "([ _].*)?$") }
     {
       sub(/^[ \t]*[|][ \t]*/, ""); sub(/[ \t]*[|]?[ \t]*$/, "")
@@ -76,7 +96,6 @@ show_actions() {
       found[++c % 5] = "  - " action " (" substr(f[1], 1, 20) ")"
     }
     END {
-      if (!c) { print "  (none in the LEDGER)"; exit }
       for (i = (c > 5 ? c - 4 : 1); i <= c; i++) print found[i % 5]
     }'
 }

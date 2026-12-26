@@ -30,7 +30,7 @@ Single source of truth for what's available and where to find it.
 
 > **Hook counting standard:** Hooks = number of event handler definitions that fire at runtime.
 > > Empty hooks.json config files (Rexel, ServiceFusion) count as 0.
-> > > Phoenix Comms counts 1 echo-side SessionStart + 2 codex-side scripts = 3.
+> > > Phoenix Comms counts 2 echo-side (SessionStart, SessionEnd) + 2 codex-side scripts = 4.
 > > > > Standalone apps (Gauntlet) do not require `.claude-plugin/plugin.json`.
 > > > > > Browser Persistence is doc-based (skills only, no commands or hooks).
 > > > > >

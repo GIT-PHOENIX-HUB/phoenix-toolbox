@@ -154,9 +154,10 @@ start_watch() {
   nohup bash "$SELF" watch "$GATEWAY" > /dev/null 2>&1 < /dev/null &
 }
 
-# start_heartbeat TASK
+# start_heartbeat TASK. Sets STARTED to 1 if it started a new one.
 start_heartbeat() {
   local pid i=0 watched=1
+  STARTED=0
   add_session || watched=0
   read_interval
   pid=$(heartbeats | head -n 1)
@@ -179,6 +180,7 @@ start_heartbeat() {
       echo "Heartbeat not started: heartbeat.sh stopped straight away"
       return 1
     fi
+    STARTED=1
     echo "Heartbeat started (PID: $pid, interval: ${INTERVAL}s)"
   fi
   [ $watched = 0 ] || start_watch
@@ -257,7 +259,12 @@ case "${1:-}" in
     [ -t 0 ] || task=$(head -c 1000 | LC_ALL=C tr '\n\r\t|' '    ' | LC_ALL=C tr -d '\000-\037\177')
     lock 50 || { echo "Heartbeat not started: another session is still starting or stopping it"; exit 1; }
     start_heartbeat "${task:-no task given}" || exit 1
-    : >> "$FLAG"
+    if ! { : >> "$FLAG"; } 2>/dev/null; then
+      echo "COMMS_ACTIVE flag could NOT be set, so comms are not on"
+      # Do not leave a heartbeat running that new sessions know nothing about.
+      if [ "$STARTED" = 1 ] && stop_heartbeats 30; then echo "Heartbeat stopped again"; fi
+      exit 1
+    fi
     echo "COMMS_ACTIVE flag set"
     echo "Writing to: _GATEWAY/HEARTBEAT.echo"
     ;;
@@ -270,8 +277,13 @@ case "${1:-}" in
     else
       echo "COMMS_ACTIVE flag was not set"
     fi
-    if [ ! -d "$COMMS" ]; then echo "No heartbeat running"; exit 0; fi
-    lock 50 || { echo "Heartbeat NOT stopped: another session is still starting or stopping it. Try again."; exit 1; }
+    # Without the folder there is no lock to take, and nothing can start. A
+    # heartbeat from before the folder went away may still be running.
+    if [ -d "$COMMS" ]; then
+      lock 50 || { echo "Heartbeat NOT stopped: another session is still starting or stopping it. Try again."; exit 1; }
+      # A "start" that held the lock until now has set the flag again.
+      rm -f "$FLAG" || { echo "COMMS_ACTIVE flag could NOT be removed"; exit 1; }
+    fi
     if ! stop_heartbeats 30; then echo "Heartbeat could NOT be stopped (PID: $STOPPED)"; exit 1; fi
     if [ -n "$STOPPED" ]; then echo "Heartbeat stopped (was PID: $STOPPED)"; else echo "No heartbeat running"; fi
     [ ! -f "$HEARTBEAT_FILE" ] || echo "HEARTBEAT.echo says OFFLINE"

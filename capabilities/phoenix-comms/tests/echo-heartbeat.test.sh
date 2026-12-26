@@ -117,6 +117,25 @@ yes "stop corrects an old ALIVE" says_offline
 echo 'trap "" TERM; while :; do sleep 600; done' > "$HB"
 cmd start; yes "stubborn one runs" count 1; cmd stop; has "stubborn one" "Heartbeat stopped"; yes "stubborn one is stopped" count 0
 
+# --- stop while start is still working ---
+good_heartbeat; rm -f "$G/COMMS_ACTIVE"
+printf 'x\n' | PHOENIX_COMMS_SESSION_PID=$A bash "$S" start > "$TMP/race" 2>&1 & RACE=$!
+i=0; while count 0 && [ $i -lt 50 ]; do sleep 0.05; i=$((i + 1)); done
+cmd stop; wait "$RACE"
+no "stop during start: flag gone" [ -e "$G/COMMS_ACTIVE" ]; yes "stop during start: none left" count 0
+
+# --- the flag cannot be written (a folder is in the way) ---
+mkdir "$G/COMMS_ACTIVE"; cmd start
+has "flag not written: said" "could NOT be set"; hasnt "flag not written" "COMMS_ACTIVE flag set"
+yes "flag not written: exit 1" [ "$RC" = 1 ]; yes "flag not written: heartbeat stopped again" count 0
+rmdir "$G/COMMS_ACTIVE"
+
+# --- the phoenix-comms folder is gone, but its heartbeat still runs ---
+cmd start; mv "$C" "$TMP/moved"; cmd stop
+has "folder gone" "Heartbeat stopped (was PID: "; yes "folder gone: none left" count 0
+cmd stop; has "folder gone, nothing running" "No heartbeat running"
+mv "$TMP/moved" "$C"
+
 # --- start reports what happened ---
 echo 'exit 1' > "$HB"; on
 start_hook "$A"; has "dies at once" "stopped straight away"; hasnt "dies at once" "Heartbeat started"
@@ -158,6 +177,12 @@ yes "10 MB Codex heartbeat: short output" [ ${#OUT} -lt 1500 ]
 no "no control characters" grep -q "$(printf '\033')" <<< "$OUT"
 { head -c 100000000 /dev/zero | tr '\0' x; echo; echo '2026-01-04 | Codex | LAST | z'; } >> "$G/LEDGER.md"
 t=$(date +%s); start_hook "$A"; t=$(($(date +%s) - t)); has "100 MB line in the LEDGER" "- LAST "; yes "100 MB line: quick" [ "$t" -le 2 ]
+cmd stop
+busy() { awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) print "2026-01-05 09:00 | EDIT | some made-up detail text | Echo Pro" }'; }
+{ echo '2026-01-04 | Codex | OLDER | z'; busy 20000; } > "$G/LEDGER.md"
+on; t=$(date +%s); start_hook "$A"; t=$(($(date +%s) - t)); has "1 MB of Echo lines after the Codex one" "- OLDER "; yes "1 MB of Echo lines: quick" [ "$t" -le 3 ]
+{ echo '2026-01-04 | Codex | OLDER | z'; busy 100000; } > "$G/LEDGER.md"
+start_hook "$A"; has "over 5 MB of Echo lines: says how far it looked" "(none in the last 5 MB of the LEDGER)"
 cmd stop
 head -c 100 "$G/LEDGER.md" > "$TMP/short"; cat "$TMP/short" > "$G/LEDGER.md"
 OUT=$(bash "$ROOT/skills/team-awareness/scripts/team-snapshot.sh"); has "full snapshot still works" "─── Echo ───"; has "full snapshot still works" "─── Codex ───"
