@@ -435,6 +435,67 @@ extra_case "Code blocks" "\`\`\`\npriority: urgent\n\`\`\`"
 for l in "This is not urgent." "On the critical path, with emergency lighting." "- Urgent care clinic wants a quote" "NOT URGENT" "NON-CRITICAL parts" "No longer URGENT" "## Emergency lighting" "Send it asap if you can" "Priority: P2 (was CRITICAL)" "Not P1" "- [x] URGENT: finished" "~~URGENT: gone~~" "| T-3 | critical path plan | LOW |"; do extra_case quiet "$l"; done
 extra_case quiet "\`\`\`\nif critical: raise\n- Priority: P0 (now) | P1 | P2\n\`\`\`"
 
+# HIGH and IMMEDIATE count as a mark, not inside a sentence.
+for w in HIGH IMMEDIATE; do
+  extra_case "line 4: | T-3 | panel | $w" "| T-3 | panel | $w | OPEN |"
+  extra_case "line 4: - [ ] $w: fix" "- [ ] $w: fix panel"
+  extra_case "line 4: - [ ] $w fix" "- [ ] $w fix panel"
+  extra_case "line 4: ## $w PRIORITY" "## $w PRIORITY"
+  extra_case "line 4: ## $w" "## $w"
+  extra_case "line 4: [$w] fix" "[$w] fix panel"
+  extra_case "line 4: - [ ] fix panel - $w" "- [ ] fix panel - $w"
+  extra_case "line 4: - [ ] fix panel ($w)" "- [ ] fix panel ($w)"
+  extra_case "line 4: Status: OPEN, $w" "Status: OPEN, $w"
+  extra_case "line 5: Priority: P2, $w" "### T-4: x\nPriority: P2, $w"
+  extra_case "line 4: T-4: $w: fix" "### T-4: $w: fix\nPriority: P2"
+  extra_case "line 4: T-4: $w: fix" "### T-4: $w: fix\nStatus: OPEN"
+  extra_case "Code blocks" "\`\`\`\n### T-9: x\nPriority: $w\n\`\`\`"
+  extra_case "Code blocks" "\`\`\`\n- [ ] $w: fix panel\n\`\`\`"
+  extra_case "line 6" "### T-4: x\nStatus: DONE\n- $w: failed again"
+done
+extra_case "line 4: | panel | High" "| panel | High | OPEN |"
+extra_case "line 4: - [ ] High priority: fix" "- [ ] High priority: fix panel"
+extra_case "line 4: 1. High - fix" "1. High - fix panel"
+extra_case "line 4: | High: fix" "| High: fix panel | OPEN |"
+for l in "- [ ] Urgent! fix panel" "- [ ] urgent - fix panel" "- [ ] Urgent \0342\0200\0224 fix panel" "- Critical (today) fix panel" "- Urgent. Fix panel" "- Immediate! fix panel"; do
+  extra_case "Urgent lines that were not understood: 1" "$l"
+done
+extra_case "Code blocks" "\`\`\`\n- [ ] Urgent! fix panel\n\`\`\`"
+for l in "Bring the high voltage tester." "- High voltage sign for the panel" "- HIGH VOLTAGE sign" "- [ ] High-voltage gloves" "- Quote for the high school gym" "- High school: rewire the gym" "- HIGH SCHOOL gym" "Call back immediately after lunch." "- Immediately after the pour: set boxes" "- Immediate care clinic wants a quote" "## High voltage work" "| High voltage sign | LOW |" "Panel sits 6 feet high" "The price is not high" "NOT HIGH PRIORITY" "Priority: P2 (was HIGH)" "- [x] HIGH: finished" "~~HIGH: gone~~"; do extra_case quiet "$l"; done
+extra_case quiet "\`\`\`\nhigh: 5\n- high voltage\n\`\`\`"
+
+# A line too long to read is never dropped without a word, whatever is in it.
+filler() { head -c 30000 /dev/zero | tr '\0' "${1:-x}"; }
+long_case() {
+  printf '%b' "$2" > "$TMP/long"
+  { printf '### T-2: Low\nPriority: P2\nStatus: OPEN\n'; cat "$TMP/long"; filler; printf '%b\n' "$3"; } > "$G/MASTER_TODO.md"; run; clean_exit "long line: $1"
+  hasnt "long line: $1" "tasks: none"; has "long line: $1" "Lines too long to read: 1 (first at line $4)"
+}
+long_case "marked HIGH at the start" "- [ ] HIGH: " "" 4
+long_case "marked HIGH at the end" "- [ ] " " HIGH" 4
+long_case "IMMEDIATE" "| IMMEDIATE | " " | OPEN |" 4
+long_case "P0" "- P0 " "" 4
+long_case "nothing in it" "" "" 4
+long_case "status" "### T-3: x\nStatus: OPEN " "" 5
+long_case "code fence" "\`\`\`" "\n### T-5: after\nPriority: P0" 4; has "long line: code fence: next task is read" "P0 T-5"
+long_case "end of a code block" "\`\`\`\nexample\n\`\`\`" "\n### T-5: after\nPriority: P0" 6; has "long line: end of a block: next task is read" "P0 T-5"
+long_case "inside a code block" "\`\`\`\nHIGH " "\n\`\`\`" 5
+long_case "heading" "### T-5: after " "\nPriority: P0\nStatus: OPEN" 4; has "long line: heading is still a task" "P0 T-5: after xxx"
+# Status lines below a long heading must not close the task before it.
+{ printf '### T-6: before\nPriority: P0\n### T-5: '; filler; printf '\nPriority: P2\nStatus: DONE\n'; } > "$G/MASTER_TODO.md"; run; has "long heading does not close the task before it" "P0 T-6"
+# The same for a task heading in a block that never closes.
+{ printf '```\n### T-6: before\nPriority: P0\n### T-5: '; filler; printf '\nPriority: P2\nStatus: DONE\n### T-7: last\nPriority: P1\n'; } > "$G/MASTER_TODO.md"; run
+has "long heading in an open block" "P0 T-6"; has "long heading in an open block" "P1 T-7"; has "long heading in an open block" "(first at line 4)"
+for what in "NOT CRITICAL " "P2 " "HIGH VOLTAGE " "~~a" "| x " "[urgent" "- "; do
+  # One very long line, and then many that are just short enough to be read.
+  for shape in "1000000 1" "19000 250"; do
+    awk -v w="$what" -v shape="$shape" 'BEGIN { split(shape, a, " "); s = w; while (length(s) < a[1]) s = s s; s = substr(s, 1, a[1]); print "### T-6: x"; for (i = 0; i < a[2]; i++) print "Priority: " s; print "### T-7: last\nPriority: P0" }' > "$G/MASTER_TODO.md"
+    start=$(date +%s); run; took=$(($(date +%s) - start)); has "long lines of [$what] $shape" "P0 T-7"
+    if [ "$took" -le 5 ]; then ok "quick" 1; else ok "long lines of [$what] $shape took ${took}s" 0; fi
+    [ "$took" -le 1 ] || echo "note: [$what] $shape took ${took}s"
+  done
+done
+
 todo "notes under a finished task" <<'T'
 ### T-94: finished
 Status: DONE

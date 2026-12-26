@@ -16,6 +16,7 @@ TODO_FILE="${GATEWAY}/MASTER_TODO.md"
 
 MAX_TASKS=10              # task lines shown, P0 first
 MAX_UNSURE=3              # lines shown that were not understood
+MAX_LINE=20000            # a longer line is reported, not read
 MAX_TODO_BYTES=5000000    # read at most this much of MASTER_TODO.md
 
 # awk helper: cut to max bytes without leaving half of a multi-byte character.
@@ -68,7 +69,7 @@ show_open_tasks() {
     [ "${size:-0}" -le "$MAX_TODO_BYTES" ] || cut=1
     # shellcheck disable=SC2016
     tasks=$(head -c "$MAX_TODO_BYTES" "$TODO_FILE" 2>/dev/null | clean \
-        | LC_ALL=C awk -v max="$MAX_TASKS" -v max_unsure="$MAX_UNSURE" -v cut="$cut" "$AWK_CLIP"'
+        | LC_ALL=C awk -v max="$MAX_TASKS" -v max_unsure="$MAX_UNSURE" -v cut="$cut" -v max_line="$MAX_LINE" "$AWK_CLIP"'
         BEGIN {
             n = split("DONE COMPLETE COMPLETED CLOSED RESOLVED CANCELLED CANCELED SHIPPED MERGED FIXED ARCHIVED WONTFIX FINISHED SUPERSEDED TICK", w, " ")
             for (i = 1; i <= n; i++) closing[w[i]] = 1
@@ -79,17 +80,28 @@ show_open_tasks() {
             PAST = "(^|[^A-Z])(WAS|WERE|FROM|FORMERLY|PREVIOUSLY|ORIGINALLY|INITIALLY|NOT)[^A-Z0-9]*$"
             day = "[0-9][0-9]?(ST|ND|RD|TH)?"
             year = "(,? [0-9][0-9][0-9][0-9])?"
+            # What follows a word that is a mark: "Urgent!", "High - ", "HIGH." or
+            # nothing. A hyphen without a space is not enough: "high-voltage".
+            sep = "[ *_]*([:!(]|[.]( |$)|-+( |$)|\342\200[\223\224]|$)"
+            mark_start = "^[^A-Z0-9]*([0-9]+[.)][^A-Z0-9]*)?(CRITICAL|URGENT|EMERGENCY|ASAP|HIGH|IMMEDIATE)([ -]PRIORITY)?" sep
+            mark_cell = "[|][^A-Z0-9|]*(CRITICAL|URGENT|EMERGENCY|ASAP|HIGH|IMMEDIATE)([ -]PRIORITY)?" sep
+            mark_alone = "[[|#(][^A-Z0-9|]*(CRITICAL|URGENT|EMERGENCY|ASAP|HIGH|IMMEDIATE)([ -]PRIORITY)?[^A-Z0-9|]*([]|)]|$)"
+            # Only in capitals: "HIGH fix panel", "fix panel - HIGH", "OPEN, HIGH".
+            high_start = "^[^A-Za-z0-9]*([0-9]+[.)][^A-Za-z0-9]*)?(HIGH|IMMEDIATE)[^A-Za-z0-9-]"
+            high_after = "([,;:(]|-+ |\342\200[\223\224])[ *_]*(HIGH|IMMEDIATE)([ -]PRIORITY)?[ *_]*([],;:!.)]|-+( |$)|\342\200[\223\224]|$)"
         }
         function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
         function plain(s) { gsub(/\*\*|`/, "", s); return s }
         # Emphasis marks at the ends only: SHANE_ACTION keeps its underscore.
         function value(s) { gsub(/^[ \t*_]+|[ \t*_]+$/, "", s); return s }
         function unstrike(s) { gsub(/~~[^~]+~~/, "", s); return s }
+        # The last 60 characters: enough to see the word before a mark.
+        function tail(s) { return length(s) > 60 ? substr(s, length(s) - 59) : s }
         # The first CRITICAL, URGENT, EMERGENCY or ASAP in s that is not ruled out
         # by the word before it ("NOT URGENT"). "past" also rules out "was URGENT".
         function urgent_word(s, past,   before, found, after) {
             while (match(s, /CRITICAL|URGENT|EMERGENCY|ASAP/)) {
-                before = before substr(s, 1, RSTART - 1); found = substr(s, RSTART, RLENGTH)
+                before = tail(before substr(s, 1, RSTART - 1)); found = substr(s, RSTART, RLENGTH)
                 s = after = substr(s, RSTART + RLENGTH)
                 if (before !~ /[A-Za-z0-9]$/ && after !~ /^[A-Za-z0-9]/ \
                     && toupper(before) !~ /(^|[^A-Z])(NOT|NON|NO LONGER)[^A-Z0-9]?$/ \
@@ -105,13 +117,21 @@ show_open_tasks() {
             s = " " toupper(s); gsub(/[^A-Z0-9]NOT P[01]/, " ", s)
             return s ~ /[^A-Z0-9]P[01]([^A-Z0-9]|$)/
         }
-        # In any case where the word is a label: "Urgent: ...", "[urgent]", a
-        # table cell, status or heading with nothing else in it.
+        # HIGH and IMMEDIATE in capitals, where they are a mark and not a part of
+        # a sentence. HIGH VOLTAGE and HIGH SCHOOL are names.
+        function marked_high(s) {
+            if (s !~ /HIGH|IMMEDIATE/) return 0
+            return (s ~ high_start && s !~ /^[^A-Za-z]*HIGH (VOLTAGE|SCHOOL)/) || s ~ high_after \
+                || (s ~ /(^|[^A-Za-z0-9])(HIGH|IMMEDIATE)[ -]PRIORITY([^A-Za-z0-9]|$)/ && toupper(s) !~ /NOT (HIGH|IMMEDIATE)[ -]PRIORITY/)
+        }
+        # In any case where the word is a label: "Urgent: ...", "Urgent!",
+        # "[urgent]", a table cell, status or heading with nothing else in it.
         function label_word(s) {
+            if (marked_high(s)) return 1
             s = toupper(s)
-            if (s !~ /CRITICAL|URGENT|EMERGENCY|ASAP/) return 0
-            return s ~ /^[^A-Z0-9]*(CRITICAL|URGENT|EMERGENCY|ASAP)[^A-Z0-9]*(:|$)/ \
-                || s ~ /[[|#(][^A-Z0-9|]*(CRITICAL|URGENT|EMERGENCY|ASAP)[^A-Z0-9|]*([]|)]|$)/ \
+            if (s !~ /CRITICAL|URGENT|EMERGENCY|ASAP|HIGH|IMMEDIATE/) return 0
+            return s ~ mark_start || s ~ mark_cell || s ~ mark_alone \
+                || s ~ /^[^A-Z0-9]*(CRITICAL|URGENT|EMERGENCY|ASAP)[^A-Z0-9]*(:|$)/ \
                 || s ~ /(STATUS|PRIORITY)[^A-Z0-9|]*:[^A-Z0-9|]*(CRITICAL|URGENT|EMERGENCY|ASAP)([^A-Z0-9]|$)/
         }
 
@@ -150,10 +170,11 @@ show_open_tasks() {
 
         # 0 = P0, 1 = P1, 9 = lower, -1 = cannot tell. Sets label.
         # "P2 (was P0)" is 9. "P2, raised to P0" is 0.
-        function rank(v,   u, before, digits, best) {
+        function rank(v,   u, before, digits, best, n) {
             u = toupper(v); best = 99; before = ""
             while (match(u, /P[0-9]+/)) {
-                before = before substr(u, 1, RSTART - 1)
+                if (++n > 50) { label = "P?"; return -1 }
+                before = tail(before substr(u, 1, RSTART - 1))
                 digits = substr(u, RSTART + 1, RLENGTH - 1) + 0
                 u = substr(u, RSTART + RLENGTH)
                 if (before !~ /[A-Z0-9]$/ && u !~ /^[A-Z0-9]/ \
@@ -164,7 +185,7 @@ show_open_tasks() {
             label = "P" best
             # "P2, URGENT" and "LOW, now CRITICAL" contradict themselves.
             if (best < 99 && best <= 1) return best
-            if (best < 99) return urgent_word(toupper(v), 1) != "" ? -1 : 9
+            if (best < 99) return urgent_word(toupper(v), 1) != "" || marked_high(v) ? -1 : 9
             u = toupper(v); sub(/^[^A-Z]+/, "", u)
             if (match(u, /^(CRITICAL|URGENT|EMERGENCY|HIGHEST|ASAP|IMMEDIATE)/)) { label = substr(u, 1, RLENGTH); return 0 }
             if (match(u, /^HIGH/)) { label = "HIGH"; return 1 }
@@ -196,7 +217,7 @@ show_open_tasks() {
             return n > 0
         }
 
-        function finish(   p, closed, text, i) {
+        function finish(   p, closed, text, i, marked) {
             if (!in_task) return
             in_task = 0
             closed = (st_count && !st_open && st_top) || (!st_count && ticked)
@@ -206,9 +227,12 @@ show_open_tasks() {
                 if (p < 0 || p > 1) { p = 0; label = urgent_word(title) }
             }
             if (!closed) {
-                if (p == 99) { if (!no_priority++) no_priority_nr = task_nr }
+                text = title; sub(/^[^:]*T-[0-9]+[A-Za-z]?([.][0-9]+)*[^A-Za-z0-9]*/, "", text)
+                marked = urgent(title) || label_word(text)
+                if (p == 99 && marked) unsure(task_nr, title)
+                else if (p == 99) { if (!no_priority++) no_priority_nr = task_nr }
                 else if (p == -1) unsure(pr_nr, pr_text)
-                else if (p > 1) { if (urgent(title)) unsure(task_nr, title) }
+                else if (p > 1) { if (marked) unsure(task_nr, title) }
                 else {
                     if (!pr_count) pr_label = label
                     text = st_first
@@ -240,7 +264,7 @@ show_open_tasks() {
             if (!in_task) { unsure(nr, line); return }
             held_nr[++held] = nr; held_text[held] = clip(line, 300)
             held_done[held] = ends_closed(line)
-            held_strong[held] = strong || line ~ /^[^A-Za-z0-9]*([Pp][01]|CRITICAL|URGENT|EMERGENCY|ASAP)([^A-Za-z0-9]|$)/ || line ~ /^[ \t>]*([|]|[-*+][ \t]+\[ \])/
+            held_strong[held] = strong || line ~ /^[^A-Za-z0-9]*([Pp][01]|CRITICAL|URGENT|EMERGENCY|ASAP|HIGH|IMMEDIATE)([^A-Za-z0-9]|$)/ || line ~ /^[ \t>]*([|]|[-*+][ \t]+\[ \])/
         }
 
         function heading(nr, line,   level, text, bare, done) {
@@ -314,6 +338,13 @@ show_open_tasks() {
             if (match(line, /^~~~+/)) return substr(line, 1, RLENGTH)
             return ""
         }
+        # Reading a very long line can take too long, and then no task is shown at
+        # all. So it is always reported, whatever is in it. A heading is still
+        # used, cut short, or the lines below it would count for the task before.
+        length($0) > max_line {
+            if (!too_long++) too_long_nr = NR
+            $0 = /^[ \t>]*#/ ? substr($0, 1, 300) : ""
+        }
         fence != "" {
             mark = $0; gsub(/^[ \t>]+|[ \t]+$/, "", mark)
             if (length(mark) >= length(fence) && (mark ~ /^```+$/ || mark ~ /^~~~+$/) \
@@ -323,7 +354,8 @@ show_open_tasks() {
             }
             block[++nb] = $0
             # A line with P0, P1 and P2 in a row explains the priorities.
-            if (urgent_word($0) != "" || tolower($0) ~ /priority[ \t*_]*:[ \t*_]*(critical|urgent|emergency|asap)/ \
+            if (urgent_word($0) != "" || tolower($0) ~ /priority[ \t*_]*:[ \t*_]*(critical|urgent|emergency|asap|high|immediate)([^a-z]|$)/ \
+                || marked_high($0) || ($0 ~ /^[ \t>]*([-*+|#]|[0-9]+[.)])/ && label_word($0)) \
                 || (urgent($0) && toupper($0) !~ /P0.*P1.*P[23]/)) block_urgent = 1
             next
         }
@@ -341,7 +373,7 @@ show_open_tasks() {
             total = n0 + n1
             if (total) print "Open P0/P1 tasks (" total "):"
             else if (NR && !tasks) print "Open P0/P1 tasks: no \"### T-<number>:\" headings found in MASTER_TODO.md"
-            else if (left || blocks || no_priority || cut) print "Open P0/P1 tasks: not certain, see below"
+            else if (left || blocks || no_priority || cut || too_long) print "Open P0/P1 tasks: not certain, see below"
             else print "Open P0/P1 tasks: none"
             for (i = 1; i <= total && i <= max; i++) print (i <= n0 ? p0[i] : p1[i - n0])
             if (total > max) print "  ...and " (total - max) " more in MASTER_TODO.md"
@@ -351,6 +383,7 @@ show_open_tasks() {
                 if (left > max_unsure) print "  ...and " (left - max_unsure) " more"
             }
             if (no_priority) print "Open tasks without a priority: " no_priority " (first at line " no_priority_nr ")"
+            if (too_long) print "Lines too long to read: " too_long " (first at line " too_long_nr ")"
             if (blocks) print "Code blocks with urgent lines, not read as tasks: " blocks " (first at line " block_nr ")"
             if (fence != "") print "The code block opened at line " fence_nr " is never closed. The lines after it were read as normal text."
         }' 2>/dev/null)
