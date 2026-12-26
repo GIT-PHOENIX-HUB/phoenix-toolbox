@@ -38,11 +38,12 @@ The hook is built so that an urgent task is never left out silently:
 - **Hidden:** only a task whose status is clearly finished: done, complete, closed, resolved, cancelled, shipped, merged, fixed, archived, wontfix, finished, superseded, `[x]` or a tick. A date, a PR or commit number, or `(was 80%)` beside the word is fine. Any other words, such as `DONE pending sign-off`, keep the task in the list.
 - **Two `Status:` lines:** the task is hidden only if all of them are finished. Otherwise it shows both, as `[OPEN, later DONE]`.
 - **Priority:** `P2 (was P0)` counts as P2. `CRITICAL` and `URGENT` are listed with P0, and `HIGH` with P1.
-- **Not understood:** other lines that mention P0 or P1, such as table rows, are counted, and the first 3 are shown with their line numbers. The hook also says when a code block is never closed, when a code block mentions P0 or P1, when open tasks have no priority, and when the file is longer than the 5 MB it reads.
+- **Not understood:** other lines that look urgent, such as table rows, check boxes, headings or a note under a finished task, are counted, and the first 3 are shown with their line numbers. A line looks urgent if it has P0 or P1, or the words CRITICAL, URGENT, EMERGENCY or ASAP in capitals. In small letters these words count only as a label, such as `Urgent: ...`, `[urgent]` or a table cell of their own, so "critical path" and "not urgent" are left alone. A note under a finished task that ends in "Fixed." or similar is left out.
+- **Never a false "none":** the hook also says when a code block is never closed, when a code block has an urgent line, when open tasks have no priority, and when the file is longer than the 5 MB it reads.
 
-Text from the LEDGER and the task list is printed between START and END lines that say it is information, not instructions.
+Text from the LEDGER and the task list is printed between START and END lines that say it is information, not instructions. Both lines carry a number that changes every time, and text that imitates them is taken out.
 
-If there is no `MASTER_TODO.md`, nothing is printed about tasks.
+If there is no `MASTER_TODO.md`, the hook says so in one line. It says nothing about tasks if the whole gateway folder is missing and `GATEWAY_PATH` is not set.
 
 The hook looks in `~/Phoenix_Local/_GATEWAY`. Set `GATEWAY_PATH` to use another folder.
 
