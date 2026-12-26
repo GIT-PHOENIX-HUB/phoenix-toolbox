@@ -6,7 +6,7 @@
 #   echo-heartbeat.sh start           /phoenix-comms:start (task on stdin)
 #   echo-heartbeat.sh stop            /phoenix-comms:stop
 #   echo-heartbeat.sh status          /phoenix-comms:status
-#   echo-heartbeat.sh watch GATEWAY PID   started by this script, not by hand
+#   echo-heartbeat.sh watch GATEWAY PID [MARK]   started by this script, not by hand
 #
 # Comms are off until "start" creates the COMMS_ACTIVE flag. Without the flag
 # the SessionStart hook prints one line and starts nothing.
@@ -133,17 +133,26 @@ session_pid() {
   done
 }
 
-# Records this session. Sets SESSION to its PID, or to nothing if not found.
-add_session() {
-  SESSION=$(session_pid)
-  is_pid "$SESSION" || { SESSION=""; return; }
-  { mkdir -p "$SESSIONS" && started_at "$SESSION" > "$SESSIONS/$SESSION"; } 2>/dev/null
+# Names a session, with its start time, in one word. Nothing if it is gone.
+session_mark() {
+  local at
+  at=$(started_at "$1" | tr -s ' \n' '__')
+  [ -z "$at" ] || echo "no-record:$1:$at"
 }
 
-# sessions_open [PID]: true if a recorded session, other than PID, is still
-# open. Clears the records of closed ones.
+# Records this session. Sets SESSION to its PID, or to nothing if not found.
+# If the record cannot be written, sets MARK: a watcher then carries it instead.
+add_session() {
+  MARK=""
+  SESSION=$(session_pid)
+  is_pid "$SESSION" || { SESSION=""; return; }
+  { mkdir -p "$SESSIONS" && started_at "$SESSION" > "$SESSIONS/$SESSION"; } 2>/dev/null || MARK=$(session_mark "$SESSION")
+}
+
+# sessions_open [PID]: true if a session, other than PID, that has a record or
+# a watcher with its mark is still open. Clears the records of closed ones.
 sessions_open() {
-  local file now saved found=1
+  local file now saved mark pid found=1
   ps_works || return 0
   for file in "$SESSIONS"/*; do
     [ -f "$file" ] || continue
@@ -154,6 +163,13 @@ sessions_open() {
     # cut off by a full disk. Its time proves nothing, so a live process counts.
     case "$saved" in "UTC "*) ;; *) saved=$now ;; esac
     if [ -n "$now" ] && [ "$now" = "$saved" ]; then found=0; else rm -f "$file" 2>/dev/null; fi
+  done
+  # No here-string: that needs a temporary file, and the disk may be full.
+  for pid in $(running_script "$SELF watch $GATEWAY" | cut -d ' ' -f 1); do
+    mark=$(ps -ww -o command= -p "$pid" 2>/dev/null); mark=${mark##* }
+    case "$mark" in "no-record:${1:-}:"*) continue ;; no-record:*) ;; *) continue ;; esac
+    pid=${mark#no-record:}
+    [ "$mark" != "$(session_mark "${pid%%:*}")" ] || found=0
   done
   return $found
 }
@@ -174,9 +190,10 @@ read_interval() {
 # --- Start and stop. Call these only while holding the lock ---
 
 # Watches for sessions that end without a SessionEnd hook, such as a crash.
+# One is enough, but a session without a record needs its own.
 start_watch() {
-  [ -z "$(running_script "$SELF watch $GATEWAY")" ] || return 0
-  nohup bash "$SELF" watch "$GATEWAY" "$SESSION" > /dev/null 2>&1 < /dev/null &
+  [ -z "$(running_script "$SELF watch $GATEWAY${MARK:+ $SESSION $MARK}")" ] || return 0
+  nohup bash "$SELF" watch "$GATEWAY" "$SESSION" ${MARK:+"$MARK"} > /dev/null 2>&1 < /dev/null &
 }
 
 # start_heartbeat TASK. Sets STARTED to 1 if it started a new one.

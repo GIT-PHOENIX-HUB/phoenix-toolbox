@@ -591,6 +591,72 @@ Status: OPEN
 T
 has "no priority is not none" "not certain, see below"
 
+# --- Late review ---
+
+# Text after a pipe belongs to the status, unless it is a field of its own.
+while IFS= read -r st; do status_case open "$st"; done <<'T'
+DONE | pending sign-off
+DONE | Owner: Echo | pending sign-off
+DONE | Reopened: breaker failed
+DONE | [ ] tested
+DONE | 2026-01-01 | not deployed
+T
+while IFS= read -r st; do status_case closed "$st"; done <<'T'
+DONE |
+DONE | Owner: Echo
+DONE | **Owner:** Echo | Due: Friday
+DONE | 2026-01-01
+DONE | PR: #12
+DONE | Completed: 2026-01-01
+T
+todo "status between pipes" <<'T'
+### T-99: a
+| Status: DONE | pending sign-off | Priority: P0 |
+### T-100: b
+Priority: P0 | Status: OPEN | Owner: Echo
+### T-101: c
+Owner: Echo | Status: DONE | Priority: P0
+T
+has "status between pipes" "P0 T-99: a [DONE | pending sign-off]"; has "status between pipes" "P0 T-100: b [OPEN]"; hasnt "status between pipes" "T-101"
+
+# A line about a listed task is left out only if it says nothing new.
+known_case() {
+  printf '### T-1: Fix panel\nPriority: P1\nStatus: OPEN\n### T-2: Old\nPriority: P1\nStatus: DONE\n%s\n' "$2" > "$G/MASTER_TODO.md"; run
+  has "listed task: $2" "P1 T-1: Fix panel [OPEN]"
+  if [ "$1" = shown ]; then has "says something new: $2" "line 7: $2"; else hasnt "says nothing new: $2" "not understood"; fi
+}
+while IFS= read -r l; do known_case shown "$l"; done <<'T'
+- T-1 follow-up: breaker failed again, P0
+- T-1 follow-up: breaker failed again, P1
+- T-1: fix panel, P0
+- T-1: URGENT
+- P0: T-1
+- Breaker failed, P1: T-1
+| T-1 | Fix panel | P1 | REOPENED |
+T
+while IFS= read -r l; do known_case quiet "$l"; done <<'T'
+- T-1 (P1)
+- T-1: Fix panel, P1
+- **P1 (this week):** T-1
+| T-1 | Fix panel | P1 | OPEN |
+T
+{ printf '### T-1: Fix panel\nPriority: P1\n### T-2: Old\nPriority: P1\nStatus: DONE\n- T-1 P1'; printf ' fix panel%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32; echo ', breaker failed again'; } > "$G/MASTER_TODO.md"
+run; has "news at the end of a long line" "line 6: - T-1 P1"
+
+# The file goes away, or reading it fails, after it was found readable.
+mkdir "$TMP/bin"
+real_wc=$(command -v wc); real_head=$(command -v head)
+read_fails() {
+  chmod +x "$TMP/bin/"*; OUT=$(PATH="$TMP/bin:$PATH" GATEWAY_PATH="$G" bash "$HOOK" 2>&1); RC=$?; rm "$TMP/bin/"*
+  clean_exit "$1"; hasnt "$1" "tasks: none"; hasnt "$1" "headings found"; has "$1" "MASTER_TODO.md could not be read completely"
+}
+printf '### T-1: Fix panel\nPriority: P0\n### T-2: Low\nPriority: P2\n' > "$G/MASTER_TODO.md"
+printf '#!/bin/sh\n"%s" "$@"\nrm -f "%s/MASTER_TODO.md"\n' "$real_wc" "$G" > "$TMP/bin/wc"; read_fails "file goes away before it is read"
+printf '### T-2: Low\nPriority: P2\n### T-1: Fix panel\nPriority: P0\n' > "$G/MASTER_TODO.md"
+printf '#!/bin/sh\n[ "$2" = 5000000 ] || exec "%s" "$@"\n"%s" -n 2 "$3"\nexit 1\n' "$real_head" "$real_head" > "$TMP/bin/head"; read_fails "reading stops halfway"
+printf '#!/bin/sh\n[ "$2" = 5000000 ] || exec "%s" "$@"\n"%s" -n 4 "$3"\nexit 1\n' "$real_head" "$real_head" > "$TMP/bin/head"; read_fails "reading stops after a task"; has "reading stops after a task: it is still shown" "P0 T-1: Fix panel"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/bin/tr"; read_fails "a tool fails"
+
 # The task file is missing.
 rm "$G/MASTER_TODO.md"; run; clean_exit "no task file"
 if [ "$(printf '%s\n' "$OUT" | grep -c 'MASTER_TODO')" = 1 ]; then ok "no task file: one line" 1; else ok "no task file: one line" 0; fi

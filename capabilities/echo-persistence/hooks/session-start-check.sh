@@ -64,8 +64,9 @@ show_open_tasks() {
         echo "Open P0/P1 tasks: MASTER_TODO.md cannot be read"
         return 0
     fi
-    local tasks size cut=0
-    size=$(wc -c < "$TODO_FILE" 2>/dev/null | tr -cd '0-9')
+    local tasks size cut=0 failed=0
+    size=$({ wc -c < "$TODO_FILE"; } 2>/dev/null | tr -cd '0-9')
+    [ -n "$size" ] || failed=1
     [ "${size:-0}" -le "$MAX_TODO_BYTES" ] || cut=1
     # shellcheck disable=SC2016
     tasks=$(head -c "$MAX_TODO_BYTES" "$TODO_FILE" 2>/dev/null | clean \
@@ -76,6 +77,9 @@ show_open_tasks() {
             # Words that may stand beside a closing word without changing it.
             n = split("PR IN ON VIA COMMIT ALREADY AS OF AND GREENMARK", w, " ")
             for (i = 1; i <= n; i++) harmless[w[i]] = 1
+            # Words that say nothing new about a task that is already shown.
+            n = split("NOW THIS WEEK TASK TASKS PRIORITY STATUS OPEN AND SEE X", w, " ")
+            for (i = 1; i <= n; i++) filler[w[i]] = 1
             month = "(JAN(UARY)?|FEB(RUARY)?|MAR(CH)?|APR(IL)?|MAY|JUNE?|JULY?|AUG(UST)?|SEPT?(EMBER)?|OCT(OBER)?|NOV(EMBER)?|DEC(EMBER)?)[.]?"
             PAST = "(^|[^A-Z])(WAS|WERE|FROM|FORMERLY|PREVIOUSLY|ORIGINALLY|INITIALLY|NOT)[^A-Z0-9]*$"
             day = "[0-9][0-9]?(ST|ND|RD|TH)?"
@@ -211,7 +215,8 @@ show_open_tasks() {
         }
 
         # True for "T-1: ..." and for a plain list such as "P0 (now): T-1, T-2".
-        # If those tasks are already shown, such a line is not a problem.
+        # If those tasks are already shown, and it says nothing new about them
+        # (see all_shown), such a line is not a problem.
         function about_tasks(u) {
             sub(/^[^A-Z0-9]*(\[X\][^A-Z0-9]*)?/, "", u)
             if (u ~ /^T-[0-9]/) return 1
@@ -221,16 +226,31 @@ show_open_tasks() {
         }
         # Remember a line that was not understood.
         function unsure(nr, text,   ids, u) {
+            unsure_nr[++nu] = nr; unsure_text[nu] = clip(trim(text), 120)
             u = toupper(text)
+            if (length(u) > 1000 || !about_tasks(u)) return
+            unsure_words[nu] = u
             while (match(u, /T-[0-9]+[A-Z]?([.][0-9]+)*/)) {
                 ids = ids " " substr(u, RSTART, RLENGTH)
                 u = substr(u, RSTART + RLENGTH)
             }
-            unsure_nr[++nu] = nr; unsure_text[nu] = clip(trim(text), 120); unsure_ids[nu] = about_tasks(toupper(text)) ? clip(ids, 2000) : ""
+            unsure_ids[nu] = ids
         }
-        function all_shown(ids,   n, i, w) {
+        # Remember the words that are printed for a task, and lower priorities.
+        function show(id, text, p,   n, i, w) {
+            shown[id] = 1
+            n = split(toupper(text) " P1 HIGH" (p ? "" : " P0 CRITICAL URGENT EMERGENCY ASAP IMMEDIATE"), w, /[^A-Z0-9]+/)
+            for (i = 1; i <= n; i++) known[id, w[i]] = 1
+        }
+        # True if every task named in the line is shown, with every word of the line.
+        function all_shown(ids, line,   n, m, i, j, w, word) {
             n = split(trim(ids), w, " ")
-            for (i = 1; i <= n; i++) if (!(w[i] in shown)) return 0
+            gsub(/T-[0-9]+[A-Z]?([.][0-9]+)*/, " ", line)
+            m = split(line, word, /[^A-Z0-9]+/)
+            for (i = 1; i <= n; i++) {
+                if (!(w[i] in shown)) return 0
+                for (j = 1; j <= m; j++) if (word[j] != "" && !(word[j] in filler) && !((w[i], word[j]) in known)) return 0
+            }
             return n > 0
         }
 
@@ -258,7 +278,7 @@ show_open_tasks() {
                     else if (!st_open) text = clip(text, 40) ", but only under a sub-heading"
                     text = "  " pr_label " " clip(title, 100) " [" clip(text, 70) "]"
                     if (p == 0) p0[++n0] = text; else p1[++n1] = text
-                    shown[id] = 1
+                    show(id, text, p)
                 }
             }
             # Remarks inside a task that is listed are ordinary notes, unless they
@@ -279,7 +299,7 @@ show_open_tasks() {
             if (!urgent(line) && !label_word(line)) return
             if (line ~ /^[ \t>]*[-*+][ \t]+\[[xX]\]/ && line !~ /\[ \]/) return
             if (!in_task) { unsure(nr, line); return }
-            held_nr[++held] = nr; held_text[held] = clip(line, 300)
+            held_nr[++held] = nr; held_text[held] = line
             held_done[held] = ends_closed(line)
             held_strong[held] = strong || line ~ /^[^A-Za-z0-9]*([Pp][01]|CRITICAL|URGENT|EMERGENCY|ASAP|HIGH|IMMEDIATE)([^A-Za-z0-9]|$)/ || line ~ /^[ \t>]*([|]|[-*+][ \t]+\[ \])/
         }
@@ -311,6 +331,18 @@ show_open_tasks() {
             if (!done) mention(nr, line, 1)
         }
 
+        # The text after part i, up to the next Status. "DONE | pending sign-off" is
+        # not finished. Only fields that never say so are left out.
+        function after_status(part, i, count,   low, more) {
+            while (++i <= count) {
+                low = tolower(part[i]); sub(/^[^a-z]+/, "", low)
+                if (low ~ /^status[ \t*_]*:/) break
+                if (low !~ /^(priority|owner|assigned|assigned to|assignee|due|date|created|updated|effort|category|area|project)[ \t*_]*:/ && trim(part[i]) != "")
+                    more = more " | " trim(part[i])
+            }
+            return more
+        }
+
         # Reads Status and Priority. Returns the line without its Priority part.
         function fields(nr, line,   count, part, i, field, low, v, r, rest) {
             count = split(plain(line), part, "|")
@@ -324,6 +356,7 @@ show_open_tasks() {
                 v = field; sub(/^[^:]*:/, "", v); v = value(v)
                 if (low ~ /^status/) {
                     if (v == "") continue
+                    if (is_closed(v) && !is_closed(v after_status(part, i, count))) v = v after_status(part, i, count)
                     if (is_closed(v)) { if (!sub_heading) st_top = 1 }
                     else if (!st_open++ && st_count) st_first = v
                     if (!st_count++) st_first = v
@@ -383,7 +416,7 @@ show_open_tasks() {
         END {
             if (fence != "") for (i = 1; i <= nb; i++) handle(fence_nr + i, block[i])
             finish()
-            for (i = 1; i <= nu; i++) if (!all_shown(unsure_ids[i])) {
+            for (i = 1; i <= nu; i++) if (!all_shown(unsure_ids[i], unsure_words[i])) {
                 left++
                 if (left <= max_unsure) list = list "  line " unsure_nr[i] ": " unsure_text[i] "\n"
             }
@@ -403,7 +436,13 @@ show_open_tasks() {
             if (too_long) print "Lines too long to read: " too_long " (first at line " too_long_nr ")"
             if (blocks) print "Code blocks with urgent lines, not read as tasks: " blocks " (first at line " block_nr ")"
             if (fence != "") print "The code block opened at line " fence_nr " is never closed. The lines after it were read as normal text."
-        }' 2>/dev/null)
+        }' 2>/dev/null
+        [ "${PIPESTATUS[*]}" = "0 0 0" ]) || failed=1
+    # After a failed read "none" proves nothing. Tasks that were found still count.
+    if [ $failed = 1 ]; then
+        echo "MASTER_TODO.md could not be read completely, open it to check"
+        case "$tasks" in "Open P0/P1 tasks ("*) ;; *) return 0 ;; esac
+    fi
     printf '%s\n' "${tasks:-Open P0/P1 tasks: MASTER_TODO.md could not be processed, open it to check}"
     if [ $cut = 1 ]; then
         echo "MASTER_TODO.md is too long: only the first $((MAX_TODO_BYTES / 1000000)) MB was read. Tasks after that are not shown."
