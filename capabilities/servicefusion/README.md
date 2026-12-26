@@ -35,6 +35,8 @@ Symlink or copy this folder to `~/.claude/plugins/servicefusion/`
 - External `servicefusion` MCP server (OAuth 2.0 via Azure Key Vault -- NOT API key)
 - Includes `PLUGIN_DEVELOPMENT_GUIDE.md` as team reference
 
+The server code is not in this repo. `.mcp.json` looks for a built copy in `~/GitHub/phoenix-ai-core-staging`. If yours is somewhere else, set `PHOENIX_AI_CORE_DIR` to that folder (full path) before starting Claude Code.
+
 ## Status
 
 Active
