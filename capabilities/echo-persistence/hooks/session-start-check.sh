@@ -124,10 +124,27 @@ show_open_tasks() {
             return (s ~ high_start && s !~ /^[^A-Za-z]*HIGH (VOLTAGE|SCHOOL)/) || s ~ high_after \
                 || (s ~ /(^|[^A-Za-z0-9])(HIGH|IMMEDIATE)[ -]PRIORITY([^A-Za-z0-9]|$)/ && toupper(s) !~ /NOT (HIGH|IMMEDIATE)[ -]PRIORITY/)
         }
+        # HIGH, HIGHEST, IMMEDIATE or TOP PRIORITY anywhere in s, unless the words
+        # beside it rule it out: "was HIGH", "no longer HIGH", "HIGH VOLTAGE".
+        # For text where the word is nearly always a priority. In doubt: true.
+        function high_word(s,   before, near, after, found, n) {
+            while (match(s, /HIGHEST|HIGH|IMMEDIATE|TOP PRIORITY/)) {
+                if (++n > 50) return 1
+                before = tail(before substr(s, 1, RSTART - 1)); found = substr(s, RSTART, RLENGTH)
+                s = substr(s, RSTART + RLENGTH)
+                near = toupper(before); after = toupper(substr(s, 1, 20))
+                if (near !~ /[A-Z0-9]$/ && after !~ /^[A-Z0-9]/ \
+                    && near !~ /(^|[^A-Z])(WAS|WERE|FROM|FORMERLY|PREVIOUSLY|ORIGINALLY|INITIALLY|NOT|NO LONGER|USED TO BE)[ *_:"]*$/ \
+                    && (after !~ /^[ -]+(VOLTAGE|SCHOOL|STREET)([^A-Z]|$)/ || near ~ /((^|[^A-Z])(NOW|TO)|>|\342\206\222)[ *_]*$/)) return 1
+                before = before found
+            }
+            return 0
+        }
         # In any case where the word is a label: "Urgent: ...", "Urgent!",
         # "[urgent]", a table cell, status or heading with nothing else in it.
         function label_word(s) {
             if (marked_high(s)) return 1
+            if (s ~ /^[ \t>]*[-*+][ \t]+\[ \]|^[^A-Za-z]*(Status|STATUS|status)[ \t*_]*:/ && high_word(s)) return 1
             s = toupper(s)
             if (s !~ /CRITICAL|URGENT|EMERGENCY|ASAP|HIGH|IMMEDIATE/) return 0
             return s ~ mark_start || s ~ mark_cell || s ~ mark_alone \
@@ -185,11 +202,11 @@ show_open_tasks() {
             label = "P" best
             # "P2, URGENT" and "LOW, now CRITICAL" contradict themselves.
             if (best < 99 && best <= 1) return best
-            if (best < 99) return urgent_word(toupper(v), 1) != "" || marked_high(v) ? -1 : 9
+            if (best < 99) return urgent_word(toupper(v), 1) != "" || marked_high(v) || high_word(toupper(v)) ? -1 : 9
             u = toupper(v); sub(/^[^A-Z]+/, "", u)
             if (match(u, /^(CRITICAL|URGENT|EMERGENCY|HIGHEST|ASAP|IMMEDIATE)/)) { label = substr(u, 1, RLENGTH); return 0 }
             if (match(u, /^HIGH/)) { label = "HIGH"; return 1 }
-            if (u ~ /^(LOW|LOWEST|MEDIUM|MED|NORMAL|MINOR|NONE|BACKLOG|LATER)([^A-Z]|$)/ && u !~ /HIGH/) return urgent_word(u, 1) != "" ? -1 : 9
+            if (u ~ /^(LOW|LOWEST|MEDIUM|MED|NORMAL|MINOR|NONE|BACKLOG|LATER)([^A-Z]|$)/ && u !~ /HIGH/) return urgent_word(u, 1) != "" || high_word(u) ? -1 : 9
             return -1
         }
 

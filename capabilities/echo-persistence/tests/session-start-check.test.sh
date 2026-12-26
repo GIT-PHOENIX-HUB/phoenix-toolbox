@@ -496,6 +496,69 @@ for what in "NOT CRITICAL " "P2 " "HIGH VOLTAGE " "~~a" "| x " "[urgent" "- "; d
   done
 done
 
+# --- P2 raised to HIGH, on a Priority line. In doubt it is shown, never "none" ---
+one() { printf '### T-1: fix panel\n%s\n' "$1" > "$G/MASTER_TODO.md"; run; clean_exit "$1"; }
+while IFS= read -r v; do
+  one "Priority: $v
+Status: open"; hasnt "[$v] is not none" "tasks: none"; has "[$v] is shown" "line 2: Priority: $v"
+done <<'T'
+P2, now HIGH
+P2 -> HIGH
+P2 → high
+P2 (now HIGH)
+P2 HIGH
+P2, high
+p3 High
+P2/HIGH
+P2-high
+P2, raised to HIGH
+P2, raised to highest
+P2, now IMMEDIATE
+P2, immediate
+P2, now top priority
+P2, very high
+P2, not HIGH now HIGH
+P2 (was HIGH, now HIGH again)
+P2, from HIGH to IMMEDIATE
+P2, was -> HIGH
+P2, high voltage, now HIGH
+P2, now HIGH voltage fault
+P2, high bay lights
+LOW, now IMMEDIATE
+Medium, raised to immediate
+low, now top priority
+LOW, now HIGH
+T
+while IFS= read -r v; do one "Priority: $v
+Status: open"; has "[$v] stays quiet" "tasks: none"; done <<'T'
+P2 (was HIGH)
+P2 (was: high)
+P2, not HIGH
+P2, not "high"
+P2, no longer HIGH
+P2 (used to be HIGH)
+P3 from HIGH
+P2, previously IMMEDIATE
+P2, high voltage work
+P2, high-voltage work
+P2, HIGH VOLTAGE
+P2, High School job
+High Street job, P2
+P2, highly visible
+P2, immediately after lunch
+LOW, not immediate
+Low, immediately after lunch
+T
+# HIGH in capitals in an open status or an open check box.
+for v in "Status: OPEN, now HIGH" "- Status: open -> HIGH" "- [ ] fix panel HIGH" "- [ ] HIGHEST: fix panel" "- [ ] TOP PRIORITY: fix panel"; do
+  one "Priority: P2
+$v"; hasnt "[$v] is not none" "tasks: none"; has "[$v] is shown" "line 3: $v"
+done
+for v in "Status: OPEN, no longer HIGH" "Status: open, high voltage work" "Status: open, HIGH VOLTAGE" "- [ ] set the ladder high" "- [ ] not HIGH" "- [x] fix panel HIGH" "- The wall is HIGH up"; do
+  one "Priority: P2
+$v"; has "[$v] stays quiet" "tasks: none"
+done
+
 todo "notes under a finished task" <<'T'
 ### T-94: finished
 Status: DONE
