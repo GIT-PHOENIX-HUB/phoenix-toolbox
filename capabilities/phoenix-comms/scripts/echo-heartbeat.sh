@@ -114,6 +114,9 @@ started_at() {
   [ -z "$at" ] || echo "UTC $at"
 }
 
+# Without ps no heartbeat can be found, which must not look like "none running".
+ps_works() { [ -n "$(started_at $$)" ]; }
+
 # The Claude Code process is the nearest parent that is not a shell.
 session_pid() {
   local pid="${PHOENIX_COMMS_SESSION_PID:-}" name i=0
@@ -141,6 +144,7 @@ add_session() {
 # open. Clears the records of closed ones.
 sessions_open() {
   local file now saved found=1
+  ps_works || return 0
   for file in "$SESSIONS"/*; do
     [ -f "$file" ] || continue
     [ "${file##*/}" != "${1:-}" ] || continue
@@ -179,6 +183,10 @@ start_watch() {
 start_heartbeat() {
   local pid i=0
   STARTED=0
+  if ! ps_works; then
+    echo "Heartbeat not started: ps does not work here, so a stop could not find it"
+    return 1
+  fi
   add_session
   read_interval
   pid=$(heartbeats | head -n 1)
@@ -197,8 +205,13 @@ start_heartbeat() {
     # Give it a second to fail before saying that it runs.
     while [ $i -lt 10 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
     if ! heartbeats | grep -qx "$pid"; then
+      if kill -0 "$pid" 2>/dev/null; then
+        end_own "$pid"
+        echo "Heartbeat not started: it could not be found with ps, so it was ended again"
+      else
+        echo "Heartbeat not started: heartbeat.sh stopped straight away"
+      fi
       if [ "$(read_pid "$PID_FILE")" = "$pid" ]; then rm -f "$PID_FILE"; fi
-      echo "Heartbeat not started: heartbeat.sh stopped straight away"
       return 1
     fi
     STARTED=1
@@ -206,6 +219,25 @@ start_heartbeat() {
   fi
   [ -z "$SESSION" ] || start_watch
   return 0
+}
+
+# end_own PID: ends a heartbeat that this script has just started, without ps.
+end_own() {
+  local i=0
+  disown "$1" 2>/dev/null      # or bash reports "Killed"
+  # Ask first, and end its "sleep", so that it can tidy up. Then force.
+  while [ $i -lt 20 ] && kill -0 "$1" 2>/dev/null; do
+    if [ $i -lt 10 ]; then kill -TERM "$1" 2>/dev/null; else kill -KILL "$1" 2>/dev/null; fi
+    pkill -TERM -P "$1" -x sleep 2>/dev/null
+    sleep 0.1; i=$((i + 1))
+  done
+  make_offline
+}
+
+make_offline() {
+  if [ -f "$HEARTBEAT_FILE" ] && ! says_offline; then
+    { printf '%s | echo | OFFLINE | heartbeat stopped\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" > "$HEARTBEAT_FILE"; } 2>/dev/null
+  fi
 }
 
 # stop_heartbeats TENTHS: ask, wait up to about that long, then force.
@@ -226,11 +258,10 @@ stop_heartbeats() {
     left=$((left - 1))
     sleep 0.1
   done
+  ps_works || return 1
   rm -f "$PID_FILE" 2>/dev/null
   # heartbeat.sh normally writes this itself. Make sure of it.
-  if [ -f "$HEARTBEAT_FILE" ] && ! says_offline; then
-    { printf '%s | echo | OFFLINE | heartbeat stopped\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" > "$HEARTBEAT_FILE"; } 2>/dev/null
-  fi
+  make_offline
   return 0
 }
 
@@ -317,7 +348,9 @@ case "${1:-}" in
     else
       # A "start" that held the lock until now has set the flag again.
       rm -f "$FLAG" 2>/dev/null
-      if ! stop_heartbeats 30; then echo "Heartbeat could NOT be stopped (PID: $STOPPED)"; failed=1
+      if ! ps_works; then
+        echo "Heartbeat NOT stopped: ps does not work here, so it cannot be found"; failed=1
+      elif ! stop_heartbeats 30; then echo "Heartbeat could NOT be stopped (PID: $STOPPED)"; failed=1
       elif [ -n "$STOPPED" ]; then echo "Heartbeat stopped (was PID: $STOPPED)"
       else echo "No heartbeat running"
       fi
@@ -339,7 +372,9 @@ case "${1:-}" in
     read_interval
     echo "Interval: ${INTERVAL}s"
     pids=$(heartbeats | tr '\n' ' ')
-    echo "Echo heartbeat PID: ${pids:-not running}"
+    if ps_works; then echo "Echo heartbeat PID: ${pids:-not running}"
+    else echo "Echo heartbeat PID: unknown, ps does not work here"
+    fi
     ;;
 
   watch)

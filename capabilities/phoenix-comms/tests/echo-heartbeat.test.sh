@@ -200,14 +200,41 @@ cmd start; has "start" "COMMS_ACTIVE flag set"; yes "start: flag" [ -f "$G/COMMS
 yes "start: task is one field" grep -q '| made-up   task' "$G/HEARTBEAT.echo"
 cmd status; has "status" "Comms: ON"; has "status" "Echo heartbeat PID: $(running)"; cmd stop
 
+# --- ps does not work, so stop could not find the heartbeat ---
+mkdir "$TMP/bin"
+printf '#!/bin/sh\n[ -e "%s/ps-broken" ] && exit 1\nexec /bin/ps "$@"\n' "$TMP" > "$TMP/bin/ps"; chmod +x "$TMP/bin/ps"
+: > "$TMP/ps-broken"; rm -f "$G/COMMS_ACTIVE"
+PATH="$TMP/bin:$PATH" cmd start; yes "no ps: nothing left running" count 0; yes "no ps: exit 1" [ "$RC" = 1 ]
+has "no ps: says why" "ps does not work"; no "no ps: comms stay off" [ -e "$G/COMMS_ACTIVE" ]; no "no ps: no PID file" [ -e "$PIDF" ]
+on; PATH="$TMP/bin:$PATH" start_hook "$A"; yes "no ps, session start: nothing left running" count 0; has "no ps, session start: says why" "ps does not work"
+# ps stops working just after the launch: the stand-in itself breaks it.
+rm "$TMP/ps-broken" "$G/COMMS_ACTIVE"; sed "s|^while|: > \"$TMP/ps-broken\"; while|" "$HB" > "$TMP/hb"; cat "$TMP/hb" > "$HB"
+sleeper; echo 733 > "$C/.comms_interval"
+PATH="$TMP/bin:$PATH" cmd start; yes "ps fails after the launch: nothing left running" count 0; yes "ps fails after the launch: exit 1" [ "$RC" = 1 ]
+has "ps fails after the launch: says so" "ended again"; hasnt "ps fails after the launch" "Killed"; no "ps fails after the launch: no PID file" [ -e "$PIDF" ]
+yes "ps fails after the launch: OFFLINE" says_offline; yes "ps fails after the launch: other program untouched" alive "$P"
+no "ps fails after the launch: no sleep left behind" pgrep -f '^sleep 733$'
+# The same, with a heartbeat that ignores the request to end.
+rm "$TMP/ps-broken"; echo "trap '' TERM; : > \"$TMP/ps-broken\"; echo 't | echo | ALIVE | x' > \"$G/HEARTBEAT.echo\"; while :; do sleep 600; done" > "$HB"
+PATH="$TMP/bin:$PATH" cmd start; yes "stubborn, no ps: nothing left running" count 0; hasnt "stubborn, no ps" "Killed"; yes "stubborn, no ps: OFFLINE" says_offline
+rm "$TMP/ps-broken" "$C/.comms_interval"; good_heartbeat; on; start_hook "$A"; yes "ps works again: starts" count 1
+# ps stops working while a heartbeat runs: say so, and change nothing.
+: > "$TMP/ps-broken"; saved=$(cat "$PIDF"); records=$(ls "$C/.comms_sessions_echo")
+PATH="$TMP/bin:$PATH" cmd start; yes "running, no ps: no second one" count 1; yes "running, no ps: PID file kept" [ "$(cat "$PIDF")" = "$saved" ]
+PATH="$TMP/bin:$PATH" cmd status; has "running, no ps: status" "unknown"
+PATH="$TMP/bin:$PATH" end_hook 99999999; yes "running, no ps: session records kept" [ "$(ls "$C/.comms_sessions_echo")" = "$records" ]
+PATH="$TMP/bin:$PATH" cmd stop; has "running, no ps: stop says so" "Heartbeat NOT stopped: ps"; yes "running, no ps: stop exit 1" [ "$RC" = 1 ]
+no "running, no ps: no false OFFLINE" says_offline; yes "running, no ps: PID file still kept" [ "$(cat "$PIDF")" = "$saved" ]
+rm "$TMP/ps-broken"; cmd stop; yes "ps works again: stopped" count 0
+
 # --- Interval ---
-for v in "" abc 5m 0 14 901 -30 "30; id" 99999999; do
+for v in "" abc 5m 0 000 14 901 -30 +20 "30; id" 99999999 0000900; do
   printf '%s\n' "$v" > "$C/.comms_interval"; on
   start_hook "$A"; has "interval [$v]: said" "Using 900"; yes "interval [$v]: 900 used" [ "$(cat "$G/interval-used")" = 900 ]; cmd stop
 done
-for v in 15 060 900; do
+for v in 15 060 900 " 60" 60$'\r'; do
   echo "$v" > "$C/.comms_interval"; on
-  start_hook "$A"; hasnt "interval [$v]" "Using 900"; yes "interval [$v]: used" [ "$(cat "$G/interval-used")" = $((10#$v)) ]; cmd stop
+  start_hook "$A"; hasnt "interval [$v]" "Using 900"; yes "interval [$v]: used" [ "$(cat "$G/interval-used")" = $((10#$(printf %s "$v" | tr -cd 0-9))) ]; cmd stop
 done
 rm "$C/.comms_interval"
 

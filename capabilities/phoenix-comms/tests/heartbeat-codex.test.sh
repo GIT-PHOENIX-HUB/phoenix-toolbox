@@ -22,7 +22,7 @@ count() { [ "$(running | wc -l | tr -d ' ')" = "$1" ]; }
 has() { case "$OUT" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
 # Runs with output captured by a pipe. T is the time it took.
 hook() { local t; t=$(date +%s); OUT=$(bash "$1" 2>&1 | cat); T=$(($(date +%s) - t)); }
-echo 6 > "$C/.comms_interval"      # a hook that hangs then does so for a short time only
+echo 15 > "$C/.comms_interval"
 
 hook "$START"; yes "off: says so" has "inactive"; yes "off: nothing started" count 0
 
@@ -66,6 +66,7 @@ other; echo "$O" > "$PIDF"
 hook "$STOP"; yes "no start time: stop leaves it alone" alive "$O"
 yes "no start time: stop says so" has "NOT stopped"; yes "no start time: names the number" has "$O"; yes "no start time: number is kept" [ "$(cat "$PIDF")" = "$O" ]
 hook "$START"; yes "no start time: a heartbeat starts" count 1; yes "no start time: start says so" has "without a start time"
+yes "no start time: start says what comes after" has "end it with: kill $O, then start a new session"
 hook "$STOP"; yes "no start time: ours is stopped" count 0; yes "no start time: other one still runs" alive "$O"
 ( : ) & gone=$!; wait "$gone"; echo "$gone" > "$PIDF"; hook "$STOP"; yes "no start time, process gone" has "process was dead"
 for bad in "" 0 -1 abc "-1 1"; do
@@ -90,9 +91,56 @@ hook "$STOP"; yes "ps works again: stopped" count 0
 PATH="$TMP/bin:$PATH" hook "$START"; sleep 0.5; yes "no ps: no heartbeat that cannot be stopped" count 0; yes "no ps: start says so" has "Heartbeat not started"
 
 # --- The folder is moved while the heartbeat runs ---
-echo 1 > "$C/.comms_interval"; hook "$START"; sleep 2.5; yes "folder in place: runs on" count 1
-mv "$C" "$TMP/moved"; sleep 2.5; yes "folder moved: ends by itself" count 0
+HBF="$G/HEARTBEAT.codex"; echo 900 > "$C/.comms_interval"
+# The PID of the loop, and an early end of its wait, so that no test waits 15 seconds.
+begin() { hook "$START"; LOOP=$(head -n 1 "$PIDF"); sleep 0.5; }
+next_beat() { kill "$(ps -A -o pid=,ppid=,comm= | awk -v p="$LOOP" '$2 == p && $3 ~ /sleep$/ { print $1; exit }')"; sleep 0.7; }
+begin; next_beat; yes "folder in place: runs on" count 1
+mv "$C" "$TMP/moved"; next_beat; yes "folder moved: ends by itself" count 0
+yes "folder moved: OFFLINE" grep -q '| codex | OFFLINE |' "$HBF"
 mv "$TMP/moved" "$C"
+# Both start with a clock that stands still, so that their lines are the same.
+mkdir "$TMP/date"; printf '#!/bin/sh\n[ "$1" != +%%s ] || exec /bin/date +%%s\necho "2026-01-01 00:00:00 UTC"\n' > "$TMP/date/date"; chmod +x "$TMP/date/date"
+PATH="$TMP/date:$PATH" begin; mv "$C" "$TMP/moved"; sleep 0.3; mv "$TMP/moved" "$C"; next_beat
+yes "moved and back during the wait: runs on" count 1; yes "moved and back: ALIVE" grep -q '| ALIVE |' "$HBF"
+# A newer heartbeat was started in a new folder: the older loop ends and says nothing.
+mv "$C" "$TMP/moved"; mkdir "$C"; old=$LOOP; PATH="$TMP/date:$PATH" begin; new=$LOOP; yes "new folder: a second one starts" count 2
+LOOP=$old; next_beat; yes "new folder: the older one ends" [ "$(running)" = "$new" ]
+yes "new folder: the clock stood still" grep -q '^2026-01-01 00:00:00 UTC | codex' "$HBF"
+yes "new folder: ALIVE of the newer one stays" grep -q '| ALIVE |' "$HBF"; yes "new folder: its number stays" [ "$(head -n 1 "$PIDF")" = "$new" ]
+hook "$STOP"; yes "new folder: stopped" count 0; hook "$START"; yes "stop, then start: ALIVE" grep -q '| ALIVE |' "$HBF"; hook "$STOP"
+rm -rf "${TMP:?}/moved"
+# A newer heartbeat has written ALIVE, but its number is not saved yet.
+begin; mv "$C" "$TMP/moved"; echo 't | codex | ALIVE | session=newer' > "$HBF"; next_beat
+yes "newer line: loop ends" count 0; yes "newer line: not overwritten" grep -q 'session=newer' "$HBF"
+mv "$TMP/moved" "$C"
+begin; mv "$G" "$TMP/gateway"; next_beat; yes "whole gateway moved: ends" count 0; yes "whole gateway moved: nothing new made" [ ! -e "$G" ]
+mv "$TMP/gateway" "$G"
+
+# --- Interval: the same rule as scripts/echo-heartbeat.sh ---
+while read -r v want; do
+  printf -- "$v\n" > "$C/.comms_interval"; hook "$START"; yes "interval [$v]: $want used" has "interval: ${want}s"
+  if [ "$want" = 900 ] && [ "$v" != 900 ]; then yes "interval [$v]: said" has "Using 900"; else yes "interval [$v]: nothing to say" no has "Using 900"; fi
+  yes "interval [$v]: no error text" no has "line "; hook "$STOP"
+done <<'T'
+0 900
+000 900
+14 900
+15 15
+060 60
+089 89
+900 900
+901 900
+0000900 900
+99999999999999999999 900
++20 900
+-20 900
+5m 900
+60\r 60
+\04060 60
+60\n30 60
+T
+rm "$C/.comms_interval"; hook "$START"; yes "no interval file: 900" has "interval: 900s"; yes "no interval file: nothing to say" no has "Using 900"; hook "$STOP"
 
 yes "nothing left running" count 0
 echo "passed: $pass, failed: $fail"

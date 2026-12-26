@@ -56,9 +56,16 @@ echo "════════════════════════�
 echo
 
 # Start heartbeat if not already running
-INTERVAL=$(head -n 1 "$INTERVAL_FILE" 2>/dev/null)
-# Without a usable number the loop would run without a pause.
-case "$INTERVAL" in ''|0*|*[!0-9]*) INTERVAL=900 ;; esac
+# Same rule as read_interval in scripts/echo-heartbeat.sh. Without a usable
+# number the loop would run without a pause. 10# because 060 is octal to bash.
+INTERVAL=900
+if [ -f "$INTERVAL_FILE" ]; then
+  raw=$(head -c 64 "$INTERVAL_FILE" 2>/dev/null | head -n 1 | tr -d ' \t\r')
+  case "$raw" in ''|*[!0-9]*|???????*) raw=0 ;; esac
+  if [ $((10#$raw)) -ge 15 ] && [ $((10#$raw)) -le 900 ]; then INTERVAL=$((10#$raw))
+  else echo "The interval setting is not a number of seconds from 15 to 900. Using 900."
+  fi
+fi
 
 # Start time of a process, in UTC. A number alone can belong to another program
 # after a restart. Number and start time together prove which process it is.
@@ -74,22 +81,29 @@ elif [ -z "$(started_at $$)" ]; then
 else
   if [ -z "$at" ] && is_pid "$pid" && kill -0 "$pid" 2>/dev/null; then
     echo "An earlier version saved PID $pid without a start time, so it may be another program. It was left alone."
-    echo "Look with: ps -ww -p $pid -o command=   If it shows heartbeat-codex.sh, end it with: kill $pid"
+    echo "Look with: ps -ww -p $pid -o command=   If it shows heartbeat-codex.sh, end it with: kill $pid, then start a new session"
   fi
   # Inline heartbeat loop (no dependency on scripts/ path)
   (
     nap=""
     trap '[ -z "$nap" ] || kill "$nap" 2>/dev/null; printf "%s | codex | OFFLINE | heartbeat stopped\n" "$(date "+%Y-%m-%d %H:%M:%S %Z")" > "$HEARTBEAT_FILE"; rm -f "$PID_FILE"; exit 0' SIGTERM SIGINT SIGHUP
     session_id="${CODEX_SESSION_ID:-${CODEX_THREAD_ID:-n/a}}"
+    me=$(exec sh -c 'echo $PPID')   # the PID of this loop; bash 3.2 has no BASHPID
     while true; do
-      printf '%s | codex | ALIVE | session=%s\n' \
-        "$(date '+%Y-%m-%d %H:%M:%S %Z')" \
-        "$session_id" > "$HEARTBEAT_FILE"
+      line="$(date '+%Y-%m-%d %H:%M:%S %Z') | codex | ALIVE | session=$session_id"
+      printf '%s\n' "$line" > "$HEARTBEAT_FILE"
       # bash acts on a signal during "wait", but not during a plain "sleep".
       sleep "$INTERVAL" & nap=$!
       wait "$nap"
-      # The folder was moved, so no stop could find this loop any more.
-      [ -f "$PID_FILE" ] || exit 0
+      saved=$(head -n 1 "$PID_FILE")
+      [ "$saved" != "$me" ] || continue
+      # The folder was moved, so no stop could find this loop any more. End it.
+      # A newer heartbeat may be there: its number is saved, or the last line is
+      # not ours because it has just started. Then leave its line alone.
+      if ! is_pid "$saved" && [ "$(head -n 1 "$HEARTBEAT_FILE")" = "$line" ]; then
+        printf '%s | codex | OFFLINE | heartbeat stopped\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" > "$HEARTBEAT_FILE"
+      fi
+      exit 0
     done
   ) > /dev/null 2>&1 < /dev/null &
   # Not $$ inside the brackets: that is the PID of this script, which ends now.
